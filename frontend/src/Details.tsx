@@ -1,5 +1,5 @@
 import QuestionList from "./QuestionList";
-import { useEffect, useRef, useState } from "react";
+import { useMemo, useState } from "react";
 import {
   X,
   FileText,
@@ -10,13 +10,15 @@ import {
 } from "lucide-react";
 import type { Course, Concept, Mutate } from "./types";
 import { lineage, questionsForConcept } from "./domain";
-import { Dialog, Empty, MutationFeedback } from "./ui";
+import { Dialog, Empty, MutationFeedback, useModalMotion } from "./ui";
 
 export default function Details({
   course,
   node,
   exam,
   close,
+  rate,
+  saving,
   mutate,
   locate,
 }: {
@@ -24,36 +26,29 @@ export default function Details({
   node: Concept;
   exam: boolean;
   close: () => void;
+  rate: (value: number | null) => void;
+  saving: boolean;
   mutate: Mutate;
   locate: () => void;
 }) {
-  const ref = useRef<HTMLDialogElement>(null);
+  const { modalProps, dismiss } = useModalMotion(close);
   const [tab, setTab] = useState(exam ? "exam" : "content"),
     [split, setSplit] = useState(false),
     [name, setName] = useState(""),
     [doc, setDoc] = useState("");
-  useEffect(() => {
-    const dlg = ref.current;
-    dlg?.showModal();
-    return () => dlg?.close();
-  }, []);
-  const questions = questionsForConcept(course, node.id);
+  const questions = useMemo(
+    () => (tab === "exam" ? questionsForConcept(course, node.id) : []),
+    [tab, course, node.id],
+  );
   const groups = [...new Set(node.sources.map((s) => s.documentId))].map((id) =>
     node.sources.filter((s) => s.documentId === id),
   );
   return (
     <>
       <dialog
-        ref={ref}
+        {...modalProps}
         className="drawer"
         aria-label={node.name + " · 知识点详情"}
-        onCancel={(e) => {
-          e.preventDefault();
-          close();
-        }}
-        onClick={(e) => {
-          if (e.target === ref.current) close();
-        }}
       >
         <div className="drawer-body">
           <div className="panel-heading">
@@ -61,7 +56,11 @@ export default function Details({
               <BookOpen size={14} />
               知识点详情
             </div>
-            <button className="icon" onClick={close} aria-label="关闭详情">
+            <button
+              className="icon"
+              onClick={() => dismiss()}
+              aria-label="关闭详情"
+            >
               <X size={19} />
             </button>
           </div>
@@ -72,11 +71,19 @@ export default function Details({
           </div>
           <h2>{node.name}</h2>
           <MutationFeedback />
-          <button className="text-action locate" onClick={locate}>
+          <button
+            className="text-action locate"
+            onClick={() => dismiss(locate)}
+          >
             在知识图中查看 <ArrowUpRight size={14} />
           </button>
           <div className="rating">
-            <span>我的熟悉度</span>
+            <span className="rating-label">
+              我的熟悉度
+              <small role="status">
+                {saving ? "保存中…" : node.rating ? "已保存" : "未评分"}
+              </small>
+            </span>
             <div>
               {[1, 2, 3, 4, 5].map((v) => (
                 <button
@@ -84,36 +91,33 @@ export default function Details({
                   aria-label={"熟悉度 " + v + " 分"}
                   aria-pressed={node.rating === v}
                   className={v === node.rating ? "chosen" : ""}
-                  onClick={() =>
-                    void mutate("/concepts/" + node.id, "PATCH", { rating: v })
-                  }
+                  onClick={() => {
+                    if (v !== node.rating) rate(v);
+                  }}
                 >
                   {v}
                 </button>
               ))}
-              {node.rating && (
-                <button
-                  className="clear-rating"
-                  onClick={() =>
-                    void mutate("/concepts/" + node.id, "PATCH", {
-                      rating: null,
-                    })
-                  }
-                >
-                  清除
-                </button>
-              )}
+              <button
+                className="clear-rating"
+                style={{ visibility: node.rating ? "visible" : "hidden" }}
+                onClick={() => rate(null)}
+              >
+                清除
+              </button>
             </div>
           </div>
           <div className="small-tabs">
             <button
               className={tab === "content" ? "active" : ""}
+              aria-pressed={tab === "content"}
               onClick={() => setTab("content")}
             >
               概述与原文
             </button>
             <button
               className={tab === "exam" ? "active" : ""}
+              aria-pressed={tab === "exam"}
               onClick={() => setTab("exam")}
             >
               相关试卷 · {node.examCount}

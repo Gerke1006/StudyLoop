@@ -1,7 +1,10 @@
 import type { Concept, Course } from "./types.ts";
 
-export function lineage(nodes: Concept[], id: string) {
-  const byId = new Map(nodes.map((n) => [n.id, n]));
+export function lineage(
+  nodes: Concept[],
+  id: string,
+  byId: ReadonlyMap<string, Concept> = new Map(nodes.map((n) => [n.id, n])),
+) {
   const path: Concept[] = [];
   const seen = new Set<string>();
   let node = byId.get(id);
@@ -14,9 +17,12 @@ export function lineage(nodes: Concept[], id: string) {
 }
 
 export function questionsForConcept(course: Course, id: string) {
+  const byId = new Map(course.concepts.map((n) => [n.id, n]));
   const descendants = new Set(
     course.concepts
-      .filter((n) => lineage(course.concepts, n.id).some((c) => c.id === id))
+      .filter((n) =>
+        lineage(course.concepts, n.id, byId).some((c) => c.id === id),
+      )
       .map((c) => c.id),
   );
   return course.questions.filter((q) =>

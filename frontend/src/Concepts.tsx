@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { Search, SlidersHorizontal, ArrowUpRight } from "lucide-react";
 import type { Course } from "./types";
 import { lineage } from "./domain";
@@ -18,35 +18,43 @@ export default function Concepts({
     [sort, setSort] = useState("priority"),
     [group, setGroup] = useState(false);
 
-  const ranked = course.concepts
-    .filter(
-      (n) =>
-        n.name
-          .toLocaleLowerCase()
-          .includes(search.trim().toLocaleLowerCase()) &&
-        (filter === "all" || String(n.rating ?? 0) === filter),
-    )
-    .sort((a, b) => {
-      if (sort === "low" || sort === "high")
-        return (
-          ((a.rating ?? 0) - (b.rating ?? 0)) * (sort === "low" ? 1 : -1) ||
-          a.name.localeCompare(b.name, "zh")
-        );
-      if (sort === "priority") {
-        const delta =
-          b.examCount - a.examCount || b.questionCount - a.questionCount;
-        if (delta) return delta;
-      }
-      return lineage(course.concepts, a.id)
-        .map((n) => n.name)
-        .join("/")
-        .localeCompare(
-          lineage(course.concepts, b.id)
-            .map((n) => n.name)
-            .join("/"),
-          "zh",
-        );
-    });
+  const paths = useMemo(() => {
+    const byId = new Map(course.concepts.map((n) => [n.id, n]));
+    return new Map(
+      course.concepts.map((n) => {
+        const parts = lineage(course.concepts, n.id, byId).map((p) => p.name);
+        return [
+          n.id,
+          {
+            sort: parts.join("/"),
+            label: parts.slice(0, -1).join(" › ") || "课程主题",
+          },
+        ];
+      }),
+    );
+  }, [course.concepts]);
+  const ranked = useMemo(() => {
+    const term = search.trim().toLocaleLowerCase();
+    return course.concepts
+      .filter(
+        (n) =>
+          n.name.toLocaleLowerCase().includes(term) &&
+          (filter === "all" || String(n.rating ?? 0) === filter),
+      )
+      .sort((a, b) => {
+        if (sort === "low" || sort === "high")
+          return (
+            ((a.rating ?? 0) - (b.rating ?? 0)) * (sort === "low" ? 1 : -1) ||
+            a.name.localeCompare(b.name, "zh")
+          );
+        if (sort === "priority") {
+          const delta =
+            b.examCount - a.examCount || b.questionCount - a.questionCount;
+          if (delta) return delta;
+        }
+        return paths.get(a.id)!.sort.localeCompare(paths.get(b.id)!.sort, "zh");
+      });
+  }, [course.concepts, paths, filter, search, sort]);
   const groups = group
     ? [0, 1, 2, 3, 4, 5]
         .map((n) => ({
@@ -110,12 +118,7 @@ export default function Concepts({
             <div className="concept-row" key={n.id}>
               <button className="concept-title" onClick={() => select(n.id)}>
                 <strong>{n.name}</strong>
-                <small>
-                  {lineage(course.concepts, n.id)
-                    .slice(0, -1)
-                    .map((v) => v.name)
-                    .join(" › ") || "课程主题"}
-                </small>
+                <small>{paths.get(n.id)!.label}</small>
               </button>
               <button
                 className="text-action"

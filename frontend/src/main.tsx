@@ -1,24 +1,24 @@
 import { createRoot } from "react-dom/client";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { LibraryBig, ChevronLeft } from "lucide-react";
 import Home from "./Home";
 import Workspace from "./Workspace";
 import { Brand } from "./ui";
+import type { Course } from "./types";
+import { courseHref, parseCourseRoute } from "./courseRoute";
 import "./style.css";
 
-function route() {
-  const p = location.hash.slice(1);
-  try {
-    return p.startsWith("/courses/") ? decodeURIComponent(p.slice(9)) : null;
-  } catch {
-    return null;
-  }
-}
 function App() {
-  const [id, setId] = useState(route);
+  const [id, setId] = useState(() => parseCourseRoute(location.hash).id);
+  const current = useRef(id);
+  const preview = useRef<Course | undefined>(undefined);
   useEffect(() => {
     const go = () => {
-      setId(route());
+      const { id: next } = parseCourseRoute(location.hash);
+      if (current.current === next) return;
+      current.current = next;
+      if (preview.current?.id !== next) preview.current = undefined;
+      setId(next);
       window.scrollTo(0, 0);
     };
     window.addEventListener("hashchange", go);
@@ -46,11 +46,12 @@ function App() {
         </div>
       </header>
       {id ? (
-        <Workspace key={id} courseId={id} />
+        <Workspace key={id} courseId={id} initialCourse={preview.current} />
       ) : (
         <Home
-          open={(c) => {
-            location.hash = "/courses/" + encodeURIComponent(c);
+          open={(c, ready) => {
+            preview.current = ready?.id === c ? ready : undefined;
+            location.hash = courseHref(c);
           }}
         />
       )}

@@ -1,4 +1,13 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import {
   ArrowUpRight,
   BookOpen,
@@ -14,6 +23,7 @@ import {
   UploadCloud,
 } from "lucide-react";
 import { request } from "./api";
+import { useCourseView } from "./useCourseView";
 import { lineage } from "./domain";
 import type { Course, Mutate, Relation, Tab } from "./types";
 import Graph from "./Graph";
@@ -22,11 +32,49 @@ import Materials from "./Materials";
 import Details from "./Details";
 import { Dialog, Empty, ErrorBox, MutationError } from "./ui";
 
-export default function Workspace({ courseId }: { courseId: string }) {
+// Expose the latest choice immediately, while writing scores for a concept in order.
+type Score = number | null;
+const views = [
+  { id: "graph", text: "知识图谱", icon: Network },
+  { id: "concepts", text: "知识清单", icon: List },
+  { id: "materials", text: "资料库", icon: FolderOpen },
+] as const;
+
+const ViewPanel = memo(
+  function ViewPanel({
+    id,
+    active,
+    children,
+  }: {
+    id: Tab;
+    active: boolean;
+    children: ReactNode;
+  }) {
+    const [visited, setVisited] = useState(active);
+    useEffect(() => {
+      if (active) setVisited(true);
+    }, [active]);
+    return (
+      <div id={"course-view-" + id} className="view-panel" hidden={!active}>
+        {(visited || active) && children}
+      </div>
+    );
+  },
+  (prev, next) => !prev.active && !next.active,
+);
+
+export default function Workspace({
+  courseId,
+  initialCourse,
+}: {
+  courseId: string;
+  initialCourse?: Course;
+}) {
   const base = "/courses/" + encodeURIComponent(courseId);
-  const [course, setCourse] = useState<Course | null>(null),
+  const [savedCourse, setCourse] = useState<Course | null>(() =>
+      initialCourse?.id === courseId ? initialCourse : null,
+    ),
     [error, setError] = useState(""),
-    [tab, setTab] = useState<Tab>("graph"),
     [trail, setTrail] = useState<string[]>([]),
     [detail, setDetail] = useState<{ id: string; exam: boolean } | null>(null);
   const [edge, setEdge] = useState<Relation | null>(null),
@@ -35,8 +83,42 @@ export default function Workspace({ courseId }: { courseId: string }) {
   const [deleting, setDeleting] = useState(false),
     [busy, setBusy] = useState(0);
   const [highlighted, setHighlighted] = useState<string | null>(null);
+  const [tab, setTab] = useCourseView(courseId);
+  const [pendingScores, setPendingScores] = useState<Record<string, Score>>({});
+  const scores = useRef(new Map<string, Score>());
+  const course = useMemo(() => {
+    if (!savedCourse || !Object.keys(pendingScores).length) return savedCourse;
+    return {
+      ...savedCourse,
+      concepts: savedCourse.concepts.map((n) =>
+        n.id in pendingScores ? { ...n, rating: pendingScores[n.id] } : n,
+      ),
+    };
+  }, [savedCourse, pendingScores]);
+  const tabs = useRef<HTMLElement>(null);
+  const ready = !!course;
+  useLayoutEffect(() => {
+    const bar = tabs.current;
+    if (!bar) return;
+    const buttons = Array.from(bar.querySelectorAll("button"));
+    const active = buttons.find(
+      (el) => el.getAttribute("aria-pressed") === "true",
+    );
+    if (!active) return;
+    const measure = () => {
+      bar.style.setProperty("--tab-left", active.offsetLeft + "px");
+      bar.style.setProperty("--tab-width", active.offsetWidth + "px");
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    buttons.forEach((button) => observer.observe(button));
+    observer.observe(bar);
+    return () => observer.disconnect();
+  }, [tab, ready]);
   const sequence = useRef(0);
+  const mounted = useRef(true);
   const reload = useCallback(async () => {
+    if (!mounted.current) return;
     const serial = ++sequence.current;
     try {
       const c = await request<Course>(base);
@@ -49,8 +131,10 @@ export default function Workspace({ courseId }: { courseId: string }) {
     }
   }, [base]);
   useEffect(() => {
+    mounted.current = true;
     void reload();
     return () => {
+      mounted.current = false;
       sequence.current++;
       document.title = "StudyLoop · 我的课程";
     };
@@ -77,10 +161,55 @@ export default function Workspace({ courseId }: { courseId: string }) {
       setBusy((n) => n - 1);
     }
   };
+  async function rate(id: string, rating: Score) {
+    const queue = scores.current;
+    const writing = queue.has(id);
+    queue.set(id, rating);
+    setError("");
+    setPendingScores((prev) => ({ ...prev, [id]: rating }));
+    if (writing) return;
+    for (;;) {
+      const value = queue.get(id) ?? null;
+      try {
+        await request(base + "/concepts/" + id, "PATCH", { rating: value });
+        // Discard a course snapshot fetched before this save was confirmed.
+        sequence.current++;
+        setCourse(
+          (prev) =>
+            prev && {
+              ...prev,
+              concepts: prev.concepts.map((n) =>
+                n.id === id ? { ...n, rating: value } : n,
+              ),
+            },
+        );
+      } catch (e) {
+        if (queue.get(id) === value) setError((e as Error).message);
+      }
+      if (queue.get(id) === value) break;
+    }
+    queue.delete(id);
+    setPendingScores((prev) => {
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    });
+    void reload();
+  }
   if (!course)
     return (
-      <main className="shell loading">
-        {error ? <ErrorBox message={error} retry={reload} /> : "正在打开课程…"}
+      <main className="shell workspace" aria-busy={!error}>
+        {error ? (
+          <ErrorBox message={error} retry={reload} />
+        ) : (
+          <div className="workspace-placeholder" role="status">
+            <span className="visually-hidden">正在打开课程…</span>
+            <i />
+            <i />
+            <i />
+            <div />
+          </div>
+        )}
       </main>
     );
   const node = course.concepts.find((n) => n.id === detail?.id);
@@ -126,24 +255,36 @@ export default function Workspace({ courseId }: { courseId: string }) {
             导入资料
           </button>
         </div>
-        <nav className="tabs" aria-label="课程视图">
-          {(
-            [
-              { id: "graph", text: "知识图谱", icon: Network },
-              { id: "concepts", text: "知识清单", icon: List },
-              { id: "materials", text: "资料库", icon: FolderOpen },
-            ] as const
-          ).map((t) => (
+        <nav className="tabs workspace-tabs" ref={tabs} aria-label="课程视图">
+          {views.map((t, index) => (
             <button
               key={t.id}
               className={tab === t.id ? "active" : ""}
               aria-pressed={tab === t.id}
+              aria-controls={"course-view-" + t.id}
+              onKeyDown={(event) => {
+                const next =
+                  event.key === "ArrowRight"
+                    ? (index + 1) % views.length
+                    : event.key === "ArrowLeft"
+                      ? (index + views.length - 1) % views.length
+                      : event.key === "Home"
+                        ? 0
+                        : event.key === "End"
+                          ? views.length - 1
+                          : -1;
+                if (next < 0) return;
+                event.preventDefault();
+                setTab(views[next].id);
+                tabs.current?.querySelectorAll("button")[next].focus();
+              }}
               onClick={() => setTab(t.id)}
             >
               <t.icon size={17} />
               {t.text}
             </button>
           ))}
+          <i className="tab-underline" aria-hidden="true" />
         </nav>
         {error && (
           <ErrorBox
@@ -154,7 +295,7 @@ export default function Workspace({ courseId }: { courseId: string }) {
             }}
           />
         )}
-        {tab === "graph" ? (
+        <ViewPanel id="graph" active={tab === "graph"}>
           <div className="graph-layout">
             <Graph
               course={course}
@@ -241,15 +382,17 @@ export default function Workspace({ courseId }: { courseId: string }) {
               </section>
             </aside>
           </div>
-        ) : tab === "concepts" ? (
+        </ViewPanel>
+        <ViewPanel id="concepts" active={tab === "concepts"}>
           <Concepts
             course={course}
             select={(id, exam = false) => setDetail({ id, exam })}
             locate={locate}
           />
-        ) : (
+        </ViewPanel>
+        <ViewPanel id="materials" active={tab === "materials"}>
           <Materials course={course} mutate={mutate} />
-        )}
+        </ViewPanel>
         {node && detail && (
           <Details
             key={node.id}
@@ -258,6 +401,8 @@ export default function Workspace({ courseId }: { courseId: string }) {
             exam={detail.exam}
             close={() => setDetail(null)}
             mutate={mutate}
+            rate={(value) => void rate(node.id, value)}
+            saving={node.id in pendingScores}
             locate={() => locate(node.id)}
           />
         )}

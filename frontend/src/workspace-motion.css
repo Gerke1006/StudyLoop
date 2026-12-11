@@ -1,0 +1,156 @@
+html {
+  scrollbar-gutter: stable;
+}
+html:has(dialog[open]) {
+  overflow: hidden;
+}
+
+.workspace-tabs {
+  position: relative;
+}
+.workspace-tabs.tabs button.active {
+  border-bottom-color: transparent;
+}
+.tab-underline {
+  position: absolute;
+  inset: auto auto 0 0;
+  width: var(--tab-width, 0);
+  height: 3px;
+  border-radius: 3px;
+  background: var(--accent);
+  transform: translateX(var(--tab-left, 0));
+  pointer-events: none;
+}
+.view-panel[hidden] {
+  display: none;
+}
+.rating-label {
+  display: grid;
+  gap: 1px;
+}
+.rating-label small {
+  font-size: 11px;
+  line-height: 1.3;
+}
+dialog.dialog,
+dialog.drawer {
+  overscroll-behavior: contain;
+}
+dialog[data-leaving] * {
+  pointer-events: none;
+}
+
+.workspace-placeholder {
+  display: grid;
+  gap: 18px;
+  padding-top: 6px;
+}
+.workspace-placeholder > i,
+.workspace-placeholder > div {
+  display: block;
+  background: var(--line);
+  border-radius: var(--r-sm);
+}
+.workspace-placeholder > i:nth-of-type(1) {
+  width: 9em;
+  height: 16px;
+}
+.workspace-placeholder > i:nth-of-type(2) {
+  width: min(16em, 74%);
+  height: 42px;
+}
+.workspace-placeholder > i:nth-of-type(3) {
+  width: min(23em, 90%);
+  height: 34px;
+}
+.workspace-placeholder > div {
+  height: min(51vh, 480px);
+  opacity: 0.55;
+  border-radius: var(--r-md);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .workspace-tabs .tab-underline {
+    transition:
+      transform 210ms cubic-bezier(0.22, 0.8, 0.24, 1),
+      width 190ms ease-out;
+  }
+  .view-panel:not([hidden]) {
+    animation: study-view-in 170ms ease-out both;
+  }
+  dialog.dialog[open] {
+    animation: study-dialog-in 170ms cubic-bezier(0.2, 0.76, 0.3, 1) both;
+  }
+  dialog.drawer[open] {
+    animation: study-drawer-in 235ms cubic-bezier(0.16, 0.8, 0.22, 1) both;
+  }
+  dialog[open]::backdrop {
+    animation: study-scrim-in 160ms ease-out both;
+  }
+  dialog.dialog[data-leaving] {
+    animation: study-dialog-out 110ms ease-in both;
+  }
+  dialog.drawer[data-leaving] {
+    animation: study-drawer-out 155ms ease-in both;
+  }
+  dialog[data-leaving]::backdrop {
+    animation: study-scrim-in 110ms ease-in reverse both;
+  }
+}
+
+@keyframes study-view-in {
+  from {
+    opacity: 0.68;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@keyframes study-scrim-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@keyframes study-dialog-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes study-dialog-out {
+  from {
+    opacity: 1;
+    transform: none;
+  }
+  to {
+    opacity: 0;
+    transform: translateY(4px) scale(0.989);
+  }
+}
+@keyframes study-drawer-in {
+  from {
+    opacity: 0.3;
+    transform: translateX(44px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes study-drawer-out {
+  from {
+    opacity: 1;
+    transform: none;
+  }
+  to {
+    opacity: 0;
+    transform: translateX(34px);
+  }
+}

@@ -4,6 +4,8 @@
 
 ![操作系统示例课程中的知识泡泡和跨主题联系](docs/knowledge-map.webp)
 
+[查看课程首页预览](docs/course-library.webp)
+
 ## 先体验示例
 
 安装并启动 Docker，下载仓库后在项目根目录执行：
