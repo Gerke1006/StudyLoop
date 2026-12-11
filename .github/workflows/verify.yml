@@ -1,0 +1,35 @@
+name: Verify StudyLoop
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: python -m pip install -r backend/requirements.txt pytest playwright
+      - run: python -m pytest -q
+        working-directory: backend
+      - run: npm ci && npm run test && npm run build
+        working-directory: frontend
+      - name: Browser acceptance
+        run: |
+          python -m playwright install --with-deps chromium
+          (cd backend && python -m uvicorn app.main:app --port 8000) > /tmp/studyloop-api.log 2>&1 &
+          (cd frontend && npm run dev -- --host 127.0.0.1 --port 5180 --strictPort) > /tmp/studyloop-web.log 2>&1 &
+          curl --retry 15 --retry-delay 1 --retry-connrefused --fail http://127.0.0.1:5180/api/health
+          python scripts/snapshot.py --url http://127.0.0.1:5180
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: browser-snapshots
+          path: output/snapshots
+          if-no-files-found: ignore

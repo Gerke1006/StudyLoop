@@ -1,0 +1,75 @@
+x-backend: &backend
+  image: studyloop-api:local
+  build:
+    context: ./backend
+    args:
+      WITH_OCR: ${STUDYLOOP_OCR:-0}
+  environment:
+    DATABASE_URL: postgresql+psycopg://studyloop:${POSTGRES_PASSWORD:-studyloop_local}@db:5432/studyloop
+    CELERY_BROKER_URL: redis://redis:6379/0
+    STUDYLOOP_DATA_DIR: /data
+    STUDYLOOP_MODEL: ${STUDYLOOP_MODEL:-}
+    STUDYLOOP_MODEL_FORMAT: ${STUDYLOOP_MODEL_FORMAT:-json_schema}
+    STUDYLOOP_OCR: ${STUDYLOOP_OCR:-0}
+    COOKIE_SECURE: ${COOKIE_SECURE:-0}
+    STUDYLOOP_EMBEDDING_MODEL: ${STUDYLOOP_EMBEDDING_MODEL:-}
+    STUDYLOOP_EMBEDDING_BASE_URL: ${STUDYLOOP_EMBEDDING_BASE_URL:-}
+    STUDYLOOP_EMBEDDING_API_KEY: ${STUDYLOOP_EMBEDDING_API_KEY:-}
+    OPENAI_BASE_URL: ${OPENAI_BASE_URL:-https://api.openai.com/v1}
+    OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+    S3_BUCKET: ${S3_BUCKET:-}
+    S3_ENDPOINT_URL: ${S3_ENDPOINT_URL:-}
+    AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
+    AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
+    AWS_DEFAULT_REGION: ${AWS_DEFAULT_REGION:-us-east-1}
+  volumes:
+    - files:/data
+  restart: unless-stopped
+
+services:
+  db:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_DB: studyloop
+      POSTGRES_USER: studyloop
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-studyloop_local}
+    volumes:
+      - postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U studyloop -d studyloop"]
+      interval: 5s
+      timeout: 4s
+      retries: 16
+    restart: unless-stopped
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server","--appendonly","yes"]
+    volumes:
+      - queue:/data
+    restart: unless-stopped
+  api:
+    <<: *backend
+    depends_on:
+      db: {condition: service_healthy}
+      redis: {condition: service_started}
+    healthcheck:
+      test: ["CMD","python","-c","import urllib.request; urllib.request.urlopen('http://localhost:8000/api/health',timeout=3)"]
+      interval: 5s
+      timeout: 4s
+      retries: 16
+  worker:
+    <<: *backend
+    command: ["celery","-A","app.worker:celery_app","worker","--loglevel=INFO","--concurrency=1"]
+    depends_on:
+      api: {condition: service_healthy}
+  web:
+    build: ./frontend
+    ports:
+      - "${STUDYLOOP_BIND:-127.0.0.1}:${STUDYLOOP_PORT:-8080}:80"
+    depends_on:
+      api: {condition: service_healthy}
+    restart: unless-stopped
+volumes:
+  postgres:
+  files:
+  queue:

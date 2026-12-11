@@ -1,0 +1,25 @@
+# Optional CPU inference. The base stack works without model weights.
+x-local-inference: &local-inference
+  STUDYLOOP_MODEL: studyloop-local
+  STUDYLOOP_MODEL_FORMAT: json_schema
+  STUDYLOOP_MODEL_TEMPERATURE: "0"
+  OPENAI_BASE_URL: http://model:8081/v1
+  OPENAI_API_KEY: local-only
+services:
+  model:
+    image: ghcr.io/ggml-org/llama.cpp:server-b8496
+    volumes:
+      - ./.models:/models:ro
+    command: ["--model", "/models/studyloop.gguf", "--alias", "studyloop-local", "--ctx-size", "16384", "--threads", "6", "--parallel", "1", "--host", "0.0.0.0", "--port", "8081"]
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8081/health"]
+      interval: 8s
+      timeout: 5s
+      retries: 25
+    restart: unless-stopped
+  api:
+    environment: *local-inference
+    depends_on:
+      model: {condition: service_healthy}
+  worker:
+    environment: *local-inference
