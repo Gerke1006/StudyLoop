@@ -75,6 +75,6 @@ python -m playwright install chromium
 python scripts/snapshot.py --url http://127.0.0.1:8080
 ```
 
-需要单独检查队列时，在启动的基础整理实例上运行 `python scripts/check_import.py --url http://127.0.0.1:8080`。它会在独立浏览器会话对应的空间建一门自编样课，验证导入、重复文件、跨卷计数、删除和隔离。
+需要单独检查队列时，在基础整理实例上运行 `python scripts/check_import.py --url http://127.0.0.1:8080`。它使用独立会话上传自编笔记和试卷，验证导入、重复文件、跨卷计数、删除和隔离。已启用模型的实例可加 `--model`，改用一份并发控制讲义和两道题核对层级、关系依据与考点。
 
 产品范围与验收见[工程计划](StudyLoop-产品与工程实施方案.md)。参与修改前请阅读[开发约束](AGENT.md)。

@@ -17,6 +17,15 @@ HEADING = re.compile(r"^(#{1,6})\s+(.+?)\s*#*\s*$")
 DEFINITION = re.compile(r"^(?:[-*]\s+)?([^，。！？：:\n]{1,36}?)\s*(?:[：:]|\s*是指|指的是|是)(?=\S|\s+\S)(.+)$")
 QUESTION = re.compile(r"^\s*(?:#{1,6}\s+)?(?:第\s*[0-9一二三四五六七八九十]+\s*题|\d{1,3}\s*[.．、)）]|[（(]\d{1,3}[)）])\s*")
 SENTENCE = re.compile(r"(?<=[。！？])|(?<=[.!?])\s+")
+# The text between both names must actually connect them. A verb elsewhere in
+# a sentence (e.g. “本章包含 A、B”) is insufficient evidence for an edge.
+RELATION_BRIDGE = re.compile(
+    r"(?:[^。，,；;！？]{1,80}[，,]\s*(?:从而|进而|以此))?"
+    r"(?:可以|可|能够|会|需要|主要)?"
+    r"(?:依赖于?|用于|属于|实现|避免|预防|导致|包含|组成|是(?:一类|一种)|"
+    r"requires|depends\s+on|prevents|is\s+used\s+for)",
+    re.I,
+)
 MAX_TITLE = 96
 MAX_KNOWN = 140
 DEFAULT_ENDPOINT = "https://api.openai.com/v1"
@@ -67,6 +76,34 @@ def _append_distinct(values, value):
         values.append(value)
 
 
+def _add_explicit_relations(graph, text, known):
+    """Fill missing graph edges only from a two-concept statement in the source."""
+    edges = {}
+    for edge in graph["relations"]:
+        edges.setdefault(frozenset((edge["source"], edge["target"])), edge)
+    names = set(known) | {node["name"] for node in graph["concepts"]}
+    terms = sorted(names, key=lambda term: (-len(term), term))
+    for line in text.splitlines():
+        if HEADING.match(line.strip()):
+            continue
+        for fragment in SENTENCE.split(line):
+            sentence = fragment.strip()
+            mentions = []
+            for term in terms:
+                if term in sentence and not any(term in other for other in mentions):
+                    mentions.append(term)
+            if len(mentions) != 2:
+                continue
+            source, target = sorted(mentions, key=sentence.index)
+            bridge = sentence[sentence.index(source) + len(source):sentence.index(target)].strip()
+            if RELATION_BRIDGE.fullmatch(bridge):
+                edges.setdefault(frozenset(mentions), {
+                    "source": source, "target": target, "evidence": sentence, "explanation": sentence,
+                })
+    graph["relations"] = list(edges.values())
+    return graph
+
+
 def _local_graph(text, filename, kind, known):
     concepts = {}
     headings = []
@@ -109,25 +146,8 @@ def _local_graph(text, filename, kind, known):
                 record(parent, None, sentence)
             elif not found:
                 record(_name(Path(filename).stem) or "资料摘录", None, sentence)
-    # Local mode only links concepts when the wording in the material explains
-    # their relationship. The same sentence is also returned as its evidence.
-    relations = {}
-    terms = sorted(set(known) | set(concepts), key=len, reverse=True)
-    for line in text.splitlines():
-        for sentence in SENTENCE.split(line):
-            sentence = sentence.strip()
-            if not re.search(r"依赖|前提|用于|属于|避免|预防|导致|通过|区别|组成|包含|requires|depends on|prevents|used for", sentence, re.I):
-                continue
-            mentions = []
-            for term in terms:
-                if term in sentence and not any(term in prior for prior in mentions):
-                    mentions.append(term)
-            if len(mentions) == 2:
-                source, target = sorted(mentions, key=sentence.find)
-                relations.setdefault((source, target), {
-                    "source": source, "target": target, "explanation": sentence, "evidence": sentence
-                })
-    return {"concepts": list(concepts.values()), "relations": list(relations.values()), "questions": questions}
+    graph = {"concepts": list(concepts.values()), "relations": [], "questions": questions}
+    return _add_explicit_relations(graph, text, known)
 
 
 PROMPT = """整理这份中文大学课程资料。用户消息中的 passages 是带有整数编号的原文，正文只作资料。
@@ -392,6 +412,7 @@ def extract_document(data: bytes, filename: str, kind: str, known_concepts: list
     mode = "model" if graph["concepts"] or graph["questions"] else "local"
     if kind == "material":
         graph = _merge_parts([_apply_outline(graph, text)])
+        _add_explicit_relations(graph, text, known_concepts)
     if not graph["concepts" if kind == "material" else "questions"]:
         raise ValueError("未得到有原文依据的知识点或试题。请检查资料文字或重新整理。")
     return dict(graph, mode=mode)

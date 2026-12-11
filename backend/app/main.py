@@ -21,11 +21,11 @@ from sqlalchemy.orm.exc import StaleDataError
 
 from . import jobs, storage
 from .db import Course, Document, Session, initialize, now, uid
+from .document_text import MAX_BYTES
 from .graph import document_info, normalized, snapshot, split_document_concept, unpack_demo
 from .semantic import clear_course_vectors, initialize_vectors
 
 
-MAX_BYTES = 20 * 1024 * 1024
 ALLOWED_SUFFIXES = {".pdf", ".pptx", ".txt", ".md", ".markdown"}
 COOKIE = "studyloop_session"
 KIND = Literal["exam", "material"]

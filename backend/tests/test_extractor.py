@@ -29,6 +29,32 @@ def test_text_graph_retains_verbatim_excerpts_and_nested_concepts():
     assert graph["mode"] == "local"
 
 
+def test_model_missing_an_explicit_edge_and_reverse_duplicates(monkeypatch):
+    statement = "一次性申请全部资源破坏了请求与保持条件，从而实现死锁预防。"
+    document = f"# 并发控制\n## 死锁预防\n死锁预防是通过破坏死锁的必要条件来避免死锁的策略。\n## 一次性申请全部资源\n{statement}"
+    names = ["并发控制", "死锁预防", "一次性申请全部资源"]
+    model_result = {
+        "concepts": [{"name": n, "parent": None, "summary": n, "quotes": [n]} for n in names],
+        "relations": [], "questions": [],
+    }
+    monkeypatch.setenv("STUDYLOOP_MODEL", "test-model")
+    monkeypatch.setenv("OPENAI_API_KEY", "test-only")
+    monkeypatch.setattr(extractor, "_complete", lambda *args: model_result)
+    graph = extractor.extract_document(document.encode(), "并发控制.md", "material", [])
+    explicit = {"source": names[2], "target": names[1], "evidence": statement, "explanation": statement}
+    assert graph["mode"] == "model" and graph["relations"] == [explicit]
+
+    preferred = dict(explicit, source=names[1], target=names[2], explanation="死锁预防可以通过一次性申请全部资源实现。")
+    model_result["relations"] = [preferred, explicit]
+    assert extractor.extract_document(document.encode(), "并发控制.md", "material", [])["relations"] == [preferred]
+
+
+def test_listing_two_concepts_even_with_relation_words_does_not_create_an_edge():
+    names = ["死锁预防", "一次性申请全部资源"]
+    listing = "# 并发控制\n## 死锁预防\n## 一次性申请全部资源\n本讲义包含死锁预防、一次性申请全部资源两节。"
+    assert extractor.extract_document(listing.encode(), "讲义.md", "material", names)["relations"] == []
+
+
 def test_exam_preserves_numbered_questions_and_matches_multiple_topics():
     original = "模拟试卷\n1. 比较死锁和饥饿。\n请给出一个例子。\n2. 什么是死锁？\n3. 自选题。"
     graph = extractor.extract_document(original.encode(), "模拟.txt", "exam", ["死锁", "饥饿"])

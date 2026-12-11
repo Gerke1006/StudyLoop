@@ -1,15 +1,16 @@
-"""Validate durable uploads and exam counts on a running basic-mode instance."""
+"""Exercise real file imports on a running StudyLoop instance."""
 import argparse
 import time
 
 import httpx
 
 
-def import_file(client, course, name, text, kind):
+def import_file(client, course, name, text, kind, wait_seconds=60):
     response = client.post(course + "/documents", files={"file": (name, text.encode())}, data={"kind": kind})
     response.raise_for_status()
     doc_id = response.json()["id"]
-    for _ in range(120):
+    until = time.monotonic() + wait_seconds
+    while time.monotonic() < until:
         snapshot = client.get(course)
         snapshot.raise_for_status()
         graph = snapshot.json()
@@ -20,6 +21,29 @@ def import_file(client, course, name, text, kind):
             raise RuntimeError(entry["error"])
         time.sleep(0.5)
     raise TimeoutError(name)
+
+
+def check_model(url):
+    material = ("# 并发控制\n## 死锁预防\n死锁预防是通过破坏死锁的必要条件来避免死锁的策略。\n"
+                "## 一次性申请全部资源\n一次性申请全部资源破坏了请求与保持条件，从而实现死锁预防。")
+    exam = "1. 一次性申请全部资源破坏了死锁的哪个必要条件？\n2. 死锁预防的基本思想是什么？"
+    with httpx.Client(base_url=url.rstrip("/") + "/api", timeout=15) as client:
+        created = client.post("courses", json={"title": "验收样课 · 并发控制"})
+        created.raise_for_status()
+        course = "courses/" + created.json()["id"]
+        _, graph = import_file(client, course, "自编并发控制.md", material, "material", 240)
+        by_name = {node["name"]: node for node in graph["concepts"]}
+        concepts = [by_name[name] for name in ("死锁预防", "一次性申请全部资源")]
+        assert all(node["parentId"] == by_name["并发控制"]["id"] for node in concepts), "未保留讲义标题层级"
+        assert all(any(s["filename"] == "自编并发控制.md" and s["text"] in material for s in node["sources"])
+                   for node in concepts), "知识点缺少可核对的原文"
+        expected = {node["id"] for node in concepts}
+        assert any({r["source"], r["target"]} == expected and r["explanation"] and r["evidence"]
+                   and r["evidence"] in material for r in graph["relations"]), "未保留原文明示的关联"
+        _, graph = import_file(client, course, "自编小测.txt", exam, "exam", 240)
+        assert all(d["mode"] == "model" for d in graph["documents"]), "此检查需要启用真实模型"
+        assert len(graph["questions"]) == 2 and all(q["conceptIds"] and q["text"] in exam for q in graph["questions"])
+    print("Passed live model import, hierarchy, supported relation and exam mapping on the sample.")
 
 
 def run(url):
@@ -47,4 +71,6 @@ def run(url):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--url", default="http://127.0.0.1:8080")
-    run(parser.parse_args().url)
+    parser.add_argument("--model", action="store_true", help="Check a model-enabled instance with a short Chinese lecture and exam.")
+    args = parser.parse_args()
+    (check_model if args.model else run)(args.url)
