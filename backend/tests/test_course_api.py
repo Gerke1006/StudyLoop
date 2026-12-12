@@ -45,6 +45,67 @@ def upload(client, path, name, text, kind="material"):
     return response.json()["id"]
 
 
+def test_new_workspace_stays_empty_until_a_course_is_created(client):
+    assert client.get("/api/courses").json() == []
+    assert client.get("/api/courses/demo").status_code == 404
+    with main.Session() as db:
+        assert db.query(database.Course).count() == 0
+    created = client.post("/api/courses", json={"title": "自编课程"}).json()
+    assert client.get("/api/courses").json() == [created]
+    assert created["documentCount"] == created["conceptCount"] == 0
+    assert "isDemo" not in created
+    assert "isDemo" not in client.get("/api/courses/" + created["id"]).json()
+
+
+def test_old_starter_course_exposes_only_its_owners_uploads_by_uuid(client, monkeypatch):
+    from app import extractor
+
+    # Simulate an upgrade in the isolated database without depending on old fixtures.
+    created = client.post("/api/courses", json={"title": "原有课程"}).json()
+    path = "/api/courses/" + created["id"]
+    uploaded = upload(client, path, "复习.md", "事务：一组相关操作。")
+    concept = wait_for_document(client, path, uploaded)["concepts"][0]
+    assert client.patch(f'{path}/concepts/{concept["id"]}', json={"rating": 4}).is_success
+    with main.Session.begin() as db:
+        course = db.query(database.Course).one()
+        course.slug = "demo"
+        key = course.key
+        old_topic = {"id": "old", "name": "内置词条", "parentId": None, "quotes": [], "summary": "旧课"}
+        db.add(database.Document(course=key, id="stub", name="旧文件.md", kind="material",
+                                 digest="sample-stub", status="ready", result={"concepts": [old_topic]}))
+    assert client.get("/api/courses/demo").status_code == 404
+    migrated = "/api/courses/" + key
+    assert client.get("/api/courses").json() == [
+        {"id": key, "title": "原有课程", "conceptCount": 1, "documentCount": 1}
+    ]
+    graph = client.get(migrated).json()
+    assert [d["id"] for d in graph["documents"]] == [uploaded]
+    assert graph["concepts"] == [dict(concept, rating=4)]
+    assert client.delete(migrated + "/documents/stub").status_code == 404
+    with main.Session() as db:
+        assert db.get(database.Course, key).slug == "demo"
+        assert db.get(database.Document, (key, "stub")) is not None
+    owner_cookies = dict(client.cookies)
+    client.cookies.clear()
+    assert client.get(migrated).status_code == 404
+    assert client.get("/api/courses").json() == []
+    client.cookies.update(owner_cookies)
+    # Old topics must not leak into the knowledge supplied to the import worker.
+    extract = extractor.extract_document
+    known = []
+    def capture(data, filename, kind, concepts):
+        known.extend(concepts)
+        return extract(data, filename, kind, concepts)
+    monkeypatch.setattr(extractor, "extract_document", capture)
+    exam = upload(client, migrated, "小测.txt", "1. 解释事务。", "exam")
+    wait_for_document(client, migrated, exam)
+    assert known == ["事务"]
+    assert client.delete(f"{migrated}/documents/{exam}").is_success
+    assert client.delete(f"{migrated}/documents/{uploaded}").is_success
+    assert client.get("/api/courses").json() == []
+    assert client.get(migrated).status_code == 404
+
+
 def test_private_graph_duplicate_upload_corrections_and_exam_coverage(client):
     path = "/api/courses/" + client.post("/api/courses", json={"title": "自编课程"}).json()["id"]
     material = "# 数据库\n## 索引\n索引：用于高效查找数据。\n## 排序\n排序：用于整理数据顺序。"
@@ -75,13 +136,15 @@ def test_private_graph_duplicate_upload_corrections_and_exam_coverage(client):
     assert client.get(path).status_code == 404
 
 
-def test_split_ratings_and_relation_edits_survive_refresh_without_touching_public_sample(client):
-    path = "/api/courses/demo"
-    graph = client.get(path).json()
-    node = next(c for c in graph["concepts"] if len({s["documentId"] for s in c["sources"]}) >= 2)
+def test_split_ratings_and_relation_edits_survive_refresh(client):
+    path = "/api/courses/" + client.post("/api/courses", json={"title": "资料拆分"}).json()["id"]
+    doc = upload(client, path, "讲义.md", "# 事务\n事务依赖日志。\n# 日志\n日志记录变更。")
+    wait_for_document(client, path, doc)
+    moved = upload(client, path, "笔记.md", "# 事务\n事务表示待办事项。")
+    graph = wait_for_document(client, path, moved)
+    node = next(c for c in graph["concepts"] if c["name"] == "事务")
     cid = node["id"]
     assert client.patch(f"{path}/concepts/{cid}", json={"rating": 4}).is_success
-    moved = node["sources"][0]["documentId"]
     split = client.post(f"{path}/concepts/{cid}/split", json={"name": "拆出的新概念", "documentId": moved})
     assert split.is_success
     edge = client.get(path).json()["relations"][0]
@@ -89,12 +152,12 @@ def test_split_ratings_and_relation_edits_survive_refresh_without_touching_publi
     graph = client.get(path).json()
     assert next(c for c in graph["concepts"] if c["id"] == cid)["rating"] == 4
     new_node = next(c for c in graph["concepts"] if c["id"] == split.json()["id"])
-    assert all(s["documentId"] == moved for s in new_node["sources"])
+    assert {s["documentId"] for s in new_node["sources"]} == {moved}
     assert any(e["explanation"] == "依据老师修正的具体解释" for e in graph["relations"])
+    assert client.delete(f'{path}/relations/{edge["id"]}').is_success
+    assert client.get(path).json()["relations"] == []
     client.cookies.clear()
-    fresh_demo = client.get(path).json()
-    assert not any(n["name"] == "拆出的新概念" for n in fresh_demo["concepts"])
-    assert not any(e["explanation"] == "依据老师修正的具体解释" for e in fresh_demo["relations"])
+    assert client.get(path).status_code == 404
 
 
 def test_import_failure_retry_and_kind_change(client, monkeypatch):

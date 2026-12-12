@@ -2,10 +2,9 @@ import { createRoot } from "react-dom/client";
 import { useEffect, useRef, useState } from "react";
 import { ChevronLeft, Plus } from "lucide-react";
 import Home from "./Home";
-import type { TopicEntry } from "./bubbleMotion";
+import type { BubbleStart } from "./bubbleMotion";
 import Workspace from "./Workspace";
 import { Brand } from "./ui";
-import type { Course } from "./types";
 import { courseHref, parseCourseRoute } from "./courseRoute";
 import "./style.css";
 
@@ -13,13 +12,13 @@ function App() {
   const [id, setId] = useState(() => parseCourseRoute(location.hash).id);
   const [creating, setCreating] = useState(false);
   const current = useRef(id);
-  const preview = useRef<{ course?: Course; topic?: TopicEntry }>({});
+  const entry = useRef<{ id: string; start?: BubbleStart } | null>(null);
   useEffect(() => {
     const go = () => {
       const { id: next } = parseCourseRoute(location.hash);
       if (current.current === next) return;
       current.current = next;
-      if (preview.current.course?.id !== next) preview.current = {};
+      if (entry.current?.id !== next) entry.current = null;
       setCreating(false);
       setId(next);
       window.scrollTo(0, 0);
@@ -54,18 +53,13 @@ function App() {
         )}
       </header>
       {id ? (
-        <Workspace
-          key={id}
-          courseId={id}
-          initialCourse={preview.current.course}
-          initialTopic={preview.current.topic}
-        />
+        <Workspace key={id} courseId={id} start={entry.current?.start} />
       ) : (
         <Home
           creating={creating}
           closeCreate={() => setCreating(false)}
-          open={(courseId, ready, topic) => {
-            preview.current = { course: ready, topic };
+          open={(courseId, start) => {
+            entry.current = { id: courseId, start };
             location.hash = courseHref(courseId);
           }}
         />

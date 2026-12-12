@@ -5,6 +5,9 @@ import uuid
 from collections import defaultdict
 
 
+LEGACY_SLUG = "demo"
+
+
 def stable_id(prefix, *parts):
     return prefix + uuid.uuid5(uuid.NAMESPACE_URL, repr(parts)).hex
 
@@ -42,25 +45,6 @@ def prepare_result(raw, existing, doc_id):
     return {"concepts": concepts, "relations": edges, "questions": questions, "mode": raw.get("mode")}
 
 
-def unpack_demo(snapshot):
-    """Store fixture documents through the same assembly path as user uploads."""
-    docs = {}
-    first = snapshot["documents"][0]["id"]
-    for d in snapshot["documents"]:
-        docs[d["id"]] = {"concepts": [], "relations": [], "questions": [], "mode": "sample"}
-    for c in snapshot["concepts"]:
-        by_doc = defaultdict(list)
-        for s in c["sources"]:
-            by_doc[s["documentId"]].append(s["text"])
-        for doc_id, quotes in (by_doc or {first: []}).items():
-            docs[doc_id]["concepts"].append({k: c.get(k) for k in ("id", "name", "summary", "parentId")} | {"quotes": quotes})
-    for edge in snapshot["relations"]:
-        docs[first]["relations"].append(edge)
-    for q in snapshot["questions"]:
-        docs[q["documentId"]]["questions"].append(q)
-    return docs
-
-
 def split_document_concept(edits, document, old_id, new_id, name):
     updated = copy.deepcopy(edits)
     splits = updated.setdefault("splits", {}).setdefault(document.id, {})
@@ -76,6 +60,11 @@ def split_document_concept(edits, document, old_id, new_id, name):
 
 
 def snapshot(course, documents):
+    legacy = course.slug == LEGACY_SLUG
+    if legacy:
+        # Only uploaded files have storage keys. Exclude built-in rows from both
+        # API snapshots and the known concepts used by future imports.
+        documents = [d for d in documents if d.blob is not None]
     edits = course.edits or {}
     ratings, splits = edits.get("ratings", {}), edits.get("splits", {})
     overrides, assignments = edits.get("relations", {}), edits.get("questions", {})
@@ -139,7 +128,7 @@ def snapshot(course, documents):
                 cid = nodes[cid]["parentId"]
     for c in nodes.values():
         c["examCount"], c["questionCount"] = len(exams[c["id"]]), len(hits[c["id"]])
-    return {"id": course.slug, "title": course.title, "isDemo": course.slug == "demo",
+    return {"id": course.key if legacy else course.slug, "title": course.title,
             "concepts": list(nodes.values()), "questions": questions,
             "documents": [document_info(d) for d in documents],
             "relations": [e for e in edges.values() if e["source"] in nodes and e["target"] in nodes]}

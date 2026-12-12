@@ -1,7 +1,6 @@
 import asyncio
 import copy
 import hashlib
-import json
 import logging
 import os
 import re
@@ -15,21 +14,20 @@ from fastapi import BackgroundTasks, Depends, FastAPI, File, Form, HTTPException
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, StringConstraints
 from typing_extensions import Annotated
-from sqlalchemy import select
+from sqlalchemy import case, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm.exc import StaleDataError
 
 from . import jobs, storage
 from .db import Course, Document, Session, initialize, now, uid
 from .document_text import MAX_BYTES
-from .graph import document_info, normalized, snapshot, split_document_concept, unpack_demo
+from .graph import LEGACY_SLUG, document_info, normalized, snapshot, split_document_concept
 from .semantic import clear_course_vectors, initialize_vectors
 
 
 ALLOWED_SUFFIXES = {".pdf", ".pptx", ".txt", ".md", ".markdown"}
 COOKIE = "studyloop_session"
 KIND = Literal["exam", "material"]
-SAMPLE = Path(__file__).with_name("sample.json")
 log = logging.getLogger(__name__)
 
 
@@ -85,35 +83,19 @@ def db_session():
         yield db
 
 
-def create_demo(db, owner):
-    fixture = json.loads(SAMPLE.read_text(encoding="utf-8-sig"))
-    docs = unpack_demo(fixture)
-    ratings = {n["id"]: n["rating"] for n in fixture["concepts"] if n.get("rating") is not None}
-    course = Course(owner=owner, slug="demo", title=fixture["title"], edits={"ratings": ratings})
-    try:
-        db.add(course)
-        db.flush()
-        for d in fixture["documents"]:
-            db.add(Document(course=course.key, id=d["id"], name=d["name"], kind=d["kind"],
-                            digest="sample-" + d["id"], result=docs[d["id"]], status="ready"))
-        db.commit()
-    except IntegrityError:
-        db.rollback()
-        return db.scalars(select(Course).where(Course.owner == owner, Course.slug == "demo")).one()
-    return course
-
-
-def resolve(db, owner, course_id):
-    c = db.scalar(select(Course).where(Course.owner == owner, Course.slug == course_id))
-    if c:
-        return c
-    if course_id == "demo":
-        return create_demo(db, owner)
-    raise HTTPException(404, "找不到课程。")
+def visible_courses(owner):
+    # Existing installations may contain uploads inside a former starter course.
+    # Reuse its stable UUID without rewriting the course, its edits or the files.
+    uploads = select(Document.id).where(Document.course == Course.key, Document.blob.is_not(None)).exists()
+    return select(Course).where(Course.owner == owner, (Course.slug != LEGACY_SLUG) | uploads)
 
 
 def owned_course(course_id: str, request: Request, db=Depends(db_session)):
-    return resolve(db, request.state.owner, course_id)
+    public_id = case((Course.slug == LEGACY_SLUG, Course.key), else_=Course.slug)
+    course = db.scalar(visible_courses(request.state.owner).where(public_id == course_id))
+    if course is None:
+        raise HTTPException(404, "找不到课程。")
+    return course
 
 
 def current_graph(db, course):
@@ -122,13 +104,13 @@ def current_graph(db, course):
 
 def summary(db, course):
     graph = current_graph(db, course)
-    return {key: graph[key] for key in ("id", "title", "isDemo")} | {
+    return {key: graph[key] for key in ("id", "title")} | {
         "conceptCount": len(graph["concepts"]), "documentCount": len(graph["documents"])}
 
 
 def find_doc(db, course, doc_id):
     doc = db.get(Document, (course.key, doc_id))
-    if doc is None:
+    if doc is None or (course.slug == LEGACY_SLUG and doc.blob is None):
         raise HTTPException(404, "找不到这份资料。")
     return doc
 
@@ -182,8 +164,7 @@ def health():
 
 @app.get("/api/courses")
 def list_courses(request: Request, db=Depends(db_session)):
-    resolve(db, request.state.owner, "demo")
-    courses = db.scalars(select(Course).where(Course.owner == request.state.owner).order_by(Course.created))
+    courses = db.scalars(visible_courses(request.state.owner).order_by(Course.created))
     return [summary(db, c) for c in courses]
 
 

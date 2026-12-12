@@ -1,8 +1,84 @@
-"""Exercise the sample course in an isolated browser and capture the real UI."""
+"""Capture StudyLoop with disposable browser-local courses; no private data is read or written."""
 import argparse
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from playwright.sync_api import expect, sync_playwright
+
+
+def structures_course():
+    """Small, invented lecture and two exam papers for exercising the graph."""
+    documents = [
+        {"id": key, "name": name, "kind": kind, "status": "ready"}
+        for key, name, kind in [
+            ("lecture", "树与线性结构.pdf", "material"), ("notes", "遍历手记.md", "material"),
+            ("paper-a", "练习卷 A.pdf", "exam"), ("paper-b", "练习卷 B.pdf", "exam"),
+        ]
+    ]
+    questions = [
+        {"id": str(i), "documentId": paper, "text": text, "conceptIds": ["level"]}
+        for i, (paper, text) in enumerate([
+            ("paper-a", "1. 写出图中二叉树的层序遍历结果。"),
+            ("paper-a", "2. 层序遍历的辅助空间与树的宽度有什么关系？"),
+            ("paper-b", "1. 如何用队列实现层序遍历？"),
+        ])
+    ]
+
+    def node(key, name, parent=None, *excerpts):
+        tested = key in {"tree", "binary", "level"}
+        return {
+            "id": key, "name": name, "parentId": parent, "rating": None,
+            "summary": excerpts[0] if excerpts else "",
+            "examCount": 2 if tested else 0, "questionCount": len(questions) if tested else 0,
+            "sources": [{"documentId": doc["id"], "filename": doc["name"], "text": text}
+                        for doc, text in zip(documents, excerpts)],
+        }
+
+    return {
+        "id": "structures", "title": "数据结构", "documents": documents, "questions": questions,
+        "concepts": [
+            node("tree", "树"), node("linear", "线性表"), node("graph", "图"), node("sort", "排序"),
+            node("binary", "二叉树", "tree", "每个结点至多有两个子结点。"),
+            node("forest", "森林", "tree"), node("queue", "队列", "linear", "队列遵循先进先出原则。"),
+            node("level", "层序遍历", "binary", "从根结点开始，自上而下、逐层访问各结点。",
+                 "先把根结点入队。每取出一个结点，就把它的左右孩子依次放入队尾。"),
+            node("inorder", "中序遍历", "binary", "先遍历左子树，再访问根，最后遍历右子树。"),
+        ],
+        "relations": [{"id": "fifo", "source": "level", "target": "queue",
+                       "explanation": "层序遍历借助队列的先进先出顺序，先读完当前层，再读下一层。"}],
+    }
+
+
+def install_course_routes(page, errors):
+    courses = {}
+
+    def summary(course):
+        return {"id": course["id"], "title": course["title"],
+                "documentCount": len(course["documents"]), "conceptCount": len(course["concepts"])}
+
+    def respond(route):
+        request = route.request
+        path = urlsplit(request.url).path
+        if request.method == "GET" and path == "/api/courses":
+            return route.fulfill(json=[summary(c) for c in courses.values()])
+        if request.method == "POST" and path == "/api/courses":
+            course = {"id": "networks", "title": request.post_data_json["title"],
+                      "documents": [], "concepts": [], "questions": [], "relations": []}
+            courses[course["id"]] = course
+            return route.fulfill(status=201, json=summary(course))
+        course = courses.get(path.removeprefix("/api/courses/"))
+        if request.method == "GET" and course:
+            return route.fulfill(json=course)
+        if request.method == "PATCH" and path == "/api/courses/structures/concepts/level":
+            node = next(n for n in courses["structures"]["concepts"] if n["id"] == "level")
+            node["rating"] = request.post_data_json["rating"]
+            return route.fulfill(json={"ok": True})
+        errors.append(f"Unexpected API request: {request.method} {path}")
+        return route.fulfill(status=404, json={"detail": "Unexpected API request"})
+
+    # Block unhandled requests too, so a snapshot can never modify a live course.
+    page.route("**/api/**", respond)
+    return courses
 
 
 def check_graph_fits(page):
@@ -34,23 +110,38 @@ def run(url, output, channel):
         page = browser.new_page(viewport={"width": 1440, "height": 960}, device_scale_factor=1)
         errors = []
         page.on("pageerror", lambda error: errors.append(str(error)))
-        page.goto(url, wait_until="domcontentloaded")
-        topics = page.locator("button.topic-jump")
-        topics.first.wait_for()
+        library = install_course_routes(page, errors)
+        with page.expect_response(lambda r: urlsplit(r.url).path == "/api/courses"):
+            page.goto(url, wait_until="domcontentloaded")
+        cards = page.locator("button.course-card")
+        expect(cards).to_have_count(0)
+        page.locator("header").get_by_role("button", name="新建课程").click()
+        form = page.get_by_role("dialog")
+        form.get_by_role("textbox", name="课程名称").fill("计算机网络")
+        form.get_by_role("button", name="创建课程", exact=True).click()
+        expect(page.get_by_role("heading", name="计算机网络", exact=True)).to_be_visible()
+        expect(page.locator(".canvas-empty")).to_be_visible()
+        # The second course is ready before returning to the library.
+        course = structures_course()
+        library[course["id"]] = course
+        home = page.get_by_role("button", name="StudyLoop 课程首页")
+        home.click()
+        expect(cards).to_have_count(2)
+        structures = cards.filter(has_text="数据结构")
         page.evaluate("document.fonts.ready.then(() => true)")
         page.screenshot(path=output / "courses.png", animations="disabled")
-        page.get_by_role("button", name="探索知识图").click()
+        structures.click()
 
         def bubble(name):
             return page.locator("button.bubble").filter(has=page.get_by_text(name, exact=True))
 
         # A quick second click during the split must not zoom or skip a level.
-        bubble("锁").dblclick()
-        expect(bubble("锁")).to_have_count(0)
-        expect(bubble("死锁")).to_be_visible()
+        bubble("树").dblclick()
+        expect(bubble("树")).to_have_count(0)
+        expect(bubble("二叉树")).to_be_visible()
         check_graph_fits(page)
-        bubble("死锁").click()
-        expect(bubble("一次性申请全部资源")).to_be_visible()
+        bubble("二叉树").click()
+        expect(bubble("队列")).to_be_visible()
         page.locator("button.edge-dot").first.wait_for()
         check_graph_fits(page)
         page.evaluate("document.fonts.ready.then(() => true)")
@@ -68,58 +159,59 @@ def run(url, output, channel):
         }""")
         page.screenshot(path=output / "map-detail.png", clip=crop, animations="disabled")
         page.locator("button.edge-dot").first.click()
-        expect(page.get_by_role("dialog")).to_contain_text("死锁")
+        expect(page.get_by_role("dialog")).to_contain_text("先进先出")
         page.keyboard.press("Escape")
-        bubble("死锁预防").click()
+        bubble("层序遍历").click()
         drawer = page.get_by_role("dialog")
-        expect(drawer).to_contain_text("课堂讲义")
-        expect(drawer).to_contain_text("复习笔记")
+        expect(drawer).to_contain_text("树与线性结构.pdf")
+        expect(drawer).to_contain_text("遍历手记.md")
+        expect(drawer).to_contain_text("依次放入队尾")
         score = page.get_by_role("button", name="熟悉度 2 分")
         with page.expect_response(lambda r: r.request.method == "PATCH" and "/concepts/" in r.url):
             score.click()
         expect(score).to_have_attribute("aria-pressed", "true")
         # A failed write must restore the last saved choice, even with optimistic feedback.
-        score_url = "**/api/courses/demo/concepts/*"
-        page.route(score_url, lambda route: route.fulfill(status=503, json={"detail": "验收模拟：本次评分未保存"}))
+        score_url = "**/api/courses/structures/concepts/level"
+        page.route(score_url, lambda route: route.fulfill(status=503, json={"detail": "验收模拟：本次评分未保存"}), times=1)
         page.get_by_role("button", name="熟悉度 4 分").click()
         expect(drawer).to_contain_text("本次评分未保存")
         expect(score).to_have_attribute("aria-pressed", "true")
-        page.unroute(score_url)
         page.get_by_role("button", name="关闭详情").click()
         page.reload()
         page.get_by_role("button", name="知识清单", exact=True).click()
-        page.get_by_role("textbox", name="查找知识点").fill("死锁预防")
+        page.get_by_role("textbox", name="查找知识点").fill("层序遍历")
         expect(page.get_by_role("button", name="2 分", exact=True)).to_be_visible()
-        expect(page.get_by_text("3 份卷 · 3 题", exact=True)).to_be_visible()
+        expect(page.get_by_text("2 份卷 · 3 题", exact=True)).to_be_visible()
         page.get_by_role("button", name="资料库", exact=True).click()
         expect(page.get_by_role("heading", name="课程资料", exact=True)).to_be_visible()
         page.keyboard.press("ArrowLeft")
-        expect(page.get_by_role("textbox", name="查找知识点")).to_have_value("死锁预防")
+        expect(page.get_by_role("textbox", name="查找知识点")).to_have_value("层序遍历")
         page.go_back()
         expect(page.get_by_role("heading", name="课程资料", exact=True)).to_be_visible()
         page.go_forward()
-        expect(page.get_by_role("textbox", name="查找知识点")).to_have_value("死锁预防")
+        expect(page.get_by_role("textbox", name="查找知识点")).to_have_value("层序遍历")
         page.set_viewport_size({"width": 390, "height": 844})
         page.screenshot(path=output / "mobile.png", animations="disabled")
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1"), "mobile page overflows"
         page.emulate_media(reduced_motion="reduce")
         page.get_by_role("button", name="知识图谱", exact=True).click()
-        bubble("锁").click()
-        bubble("死锁").click()
-        expect(bubble("死锁预防")).to_be_visible()
+        bubble("树").click()
+        bubble("二叉树").click()
+        expect(bubble("层序遍历")).to_be_visible()
         check_graph_fits(page)
         page.screenshot(path=output / "mobile-map.png", animations="disabled")
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1"), "mobile graph overflows"
-        page.get_by_role("button", name="StudyLoop 课程首页").click()
-        topics.first.wait_for()
+        home.click()
+        expect(cards).to_have_count(2)
         page.screenshot(path=output / "mobile-home.png", animations="disabled")
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1"), "mobile home overflows"
-        topics.filter(has_text="锁").first.press("Enter")
-        expect(bubble("死锁")).to_be_focused()
-        bubble("死锁").press("Enter")
-        expect(bubble("死锁的必要条件")).to_be_focused()
+        structures.press("Enter")
+        bubble("树").press("Enter")
+        expect(bubble("二叉树")).to_be_focused()
+        bubble("二叉树").press("Enter")
+        expect(bubble("层序遍历")).to_be_focused()
         page.get_by_role("button", name="上一层", exact=True).press("Enter")
-        expect(bubble("死锁")).to_be_focused()
+        expect(bubble("二叉树")).to_be_focused()
         assert not errors, errors
         browser.close()
 

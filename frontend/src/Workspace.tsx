@@ -25,7 +25,7 @@ import { request } from "./api";
 import { useCourseView } from "./useCourseView";
 import { lineage } from "./domain";
 import type { Course, Mutate, Relation, Tab } from "./types";
-import type { TopicEntry } from "./bubbleMotion";
+import type { BubbleStart } from "./bubbleMotion";
 import Graph from "./Graph";
 import Concepts from "./Concepts";
 import Materials from "./Materials";
@@ -65,25 +65,16 @@ const ViewPanel = memo(
 
 export default function Workspace({
   courseId,
-  initialCourse,
-  initialTopic,
+  start,
 }: {
   courseId: string;
-  initialCourse?: Course;
-  initialTopic?: TopicEntry;
+  start?: BubbleStart;
 }) {
   const base = "/courses/" + encodeURIComponent(courseId);
-  const entry = initialCourse?.concepts.find((n) => n.id === initialTopic?.id);
-  const enterBranch =
-    entry && initialCourse?.concepts.some((n) => n.parentId === entry.id);
-  const [savedCourse, setCourse] = useState<Course | null>(() =>
-      initialCourse?.id === courseId ? initialCourse : null,
-    ),
+  const [savedCourse, setCourse] = useState<Course | null>(null),
     [error, setError] = useState(""),
-    [trail, setTrail] = useState<string[]>(enterBranch ? [entry.id] : []),
-    [detail, setDetail] = useState<{ id: string; exam: boolean } | null>(
-      entry && !enterBranch ? { id: entry.id, exam: false } : null,
-    );
+    [trail, setTrail] = useState<string[]>([]),
+    [detail, setDetail] = useState<{ id: string; exam: boolean } | null>(null);
   const [edge, setEdge] = useState<Relation | null>(null),
     [explanation, setExplanation] = useState(""),
     [editing, setEditing] = useState(false);
@@ -246,7 +237,6 @@ export default function Workspace({
                 <Network size={14} />
                 {course.concepts.length} 个知识点
               </span>
-              {course.isDemo && <span className="demo-label">示例课程</span>}
             </div>
           </div>
           <button className="primary" onClick={() => setTab("materials")}>
@@ -299,7 +289,7 @@ export default function Workspace({
             <Graph
               course={course}
               trail={trail}
-              start={initialTopic?.start}
+              start={start}
               setTrail={(v) => {
                 setHighlighted(null);
                 setTrail(v);

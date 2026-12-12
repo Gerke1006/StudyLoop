@@ -4,7 +4,6 @@ export const reducedMotion = () =>
   window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 export const motionMs = 440;
 export type BubbleStart = { origin: XYPosition; keyboard: boolean };
-export type TopicEntry = { id: string; start?: BubbleStart };
 
 // A damped spring moves the face inside a stationary hit area. Only the
 // hovered bubble needs frames, and the spring sleeps once it settles.

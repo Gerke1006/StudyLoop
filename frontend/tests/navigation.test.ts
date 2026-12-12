@@ -23,7 +23,6 @@ test("钻入后父节点从画布消失，重复关联仅产生一个外围节�
   const course: Course = {
     id: "x",
     title: "x",
-    isDemo: false,
     concepts,
     relations: [
       ["a", "other"],

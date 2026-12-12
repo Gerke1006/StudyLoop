@@ -26,6 +26,7 @@ jobs:
           (cd backend && python -m uvicorn app.main:app --port 8000) > /tmp/studyloop-api.log 2>&1 &
           (cd frontend && npm run dev -- --host 127.0.0.1 --port 5180 --strictPort) > /tmp/studyloop-web.log 2>&1 &
           curl --retry 15 --retry-delay 1 --retry-connrefused --fail http://127.0.0.1:5180/api/health
+          python scripts/check_import.py --url http://127.0.0.1:5180
           python scripts/snapshot.py --url http://127.0.0.1:5180
       - uses: actions/upload-artifact@v4
         if: always()

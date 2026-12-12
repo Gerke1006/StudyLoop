@@ -2,11 +2,11 @@
 
 把课件、笔记和历年试卷放进同一门课，用可以点开的知识泡泡整理它们。点进一个大概念，中心展开子知识点，外围保留其他章节中与它们有关的概念。点击连线能读到一句关系说明，打开知识点能按文件核对资料原文。
 
-![操作系统示例课程中的知识泡泡和跨主题联系](docs/knowledge-map.webp)
+![数据结构知识图中的层序遍历与队列](docs/knowledge-map.webp)
 
 [查看课程首页预览](docs/course-library.webp)
 
-## 先体验示例
+## 启动与建课
 
 安装并启动 Docker，下载仓库后在项目根目录执行：
 
@@ -14,9 +14,9 @@
 docker compose up --build -d
 ```
 
-打开 [本地 StudyLoop](http://127.0.0.1:8080)，选择「探索知识图」，依次点开「锁 → 死锁」。外围的「一次性申请全部资源」来自资源分配章节。点开「死锁预防」可以看到两份自编资料的原文。设为 2 分，再到知识清单按熟悉度筛选。
+打开 [本地 StudyLoop](http://127.0.0.1:8080)，点击右上角「新建课程」，输入课名。进入课程后点「导入资料」。首页只显示你创建的课程，点击课程泡泡进入知识图。上方截图使用自编测试数据。
 
-每个浏览器拥有独立课程空间，示例也按浏览器复制，可以放心修改。身份保存在 HttpOnly Cookie 中，请保留该站点的浏览器数据。清除 Cookie 或更换设备会失去原空间的访问凭据。
+课程按浏览器隔离。访问凭据保存在 HttpOnly Cookie 中，清除站点数据或更换浏览器后将无法直接访问原来的课程。
 
 ## 导入自己的资料
 
@@ -28,7 +28,7 @@ docker compose up --build -d
 
 将 `.env.example` 复制为 `.env`，填写模型服务的 `STUDYLOOP_MODEL`、`OPENAI_BASE_URL` 和 `OPENAI_API_KEY`，再执行 `docker compose up -d`。服务需支持 OpenAI 兼容的 Chat Completions，地址填到 `/v1` 这一层。默认使用 JSON Schema 约束输出；只支持 JSON 对象格式的提供商可设 `STUDYLOOP_MODEL_FORMAT=json_object`。启用模型后，上传资料的文本片段会交给所配置的服务。密钥留在服务端。
 
-未配置模型时，示例可完整使用，新资料使用本地基础整理，依据标题、定义和文中出现的知识点生成结果。需要跨文件语义判断、自动撰写关系句时启用模型。在 PostgreSQL 模式中可另设 `STUDYLOOP_EMBEDDING_MODEL`，使用 pgvector 为模型找出相关候选概念。
+未配置模型时，资料在本地整理，依据标题、定义和文中出现的知识点生成结果。需要跨文件语义判断、自动撰写关系句时启用模型。在 PostgreSQL 模式中可另设 `STUDYLOOP_EMBEDDING_MODEL`，使用 pgvector 为模型找出相关候选概念。
 
 文字 PDF 使用 pypdf，PPTX 使用 python-pptx。扫描 PDF 可在 `.env` 设置 `STUDYLOOP_OCR=1`，重新运行 `docker compose up --build -d` 安装并启用中英文 OCR。纯图片幻灯片可先导出成 PDF。
 
@@ -69,7 +69,7 @@ npm ci
 npm run dev
 ```
 
-单独诊断资料可在 `backend/` 执行 `python -m app.extractor 讲义.md`，也可用 `--kind exam --known 知识点` 检查试卷。后端局部测试用 `python -m pytest tests/test_course_api.py -q`，前端规则测试用 `npm test`。整体验收在项目根目录执行以下命令，截图写入 `output/snapshots/`：
+单独诊断资料可在 `backend/` 执行 `python -m app.extractor 讲义.md`，也可用 `--kind exam --known 知识点` 检查试卷。后端局部测试用 `python -m pytest tests/test_course_api.py -q`，前端规则测试用 `npm test`。在项目根目录运行以下浏览器检查。页面使用临时课程，截图写入 `output/snapshots/`，不会读取或修改你的资料。
 
 ```sh
 python -m pip install playwright
@@ -77,6 +77,6 @@ python -m playwright install chromium
 python scripts/snapshot.py --url http://127.0.0.1:8080
 ```
 
-需要单独检查队列时，在基础整理实例上运行 `python scripts/check_import.py --url http://127.0.0.1:8080`。它使用独立会话上传自编笔记和试卷，验证导入、重复文件、跨卷计数、删除和隔离。已启用模型的实例可加 `--model`，改用一份并发控制讲义和两道题核对层级、关系依据与考点。
+需要检查真实导入和后台队列时，在基础整理实例上运行 `python scripts/check_import.py --url http://127.0.0.1:8080`。它使用独立会话上传自编笔记和试卷，验证导入、重复文件、跨卷计数、删除和隔离。已启用模型的实例可加 `--model`，改用一份并发控制讲义和两道题核对层级、关系依据与考点。
 
 产品范围与验收见[工程计划](StudyLoop-产品与工程实施方案.md)。参与修改前请阅读[开发约束](AGENT.md)。

@@ -51,28 +51,43 @@ export function traceLink(
     const cx = 2 * x - (start.x + end.x) / 2;
     const cy = 2 * y - (start.y + end.y) / 2;
     const path = `M ${start.x} ${start.y} Q ${cx} ${cy} ${end.x} ${end.y}`;
+    function at(t: number) {
+      const u = 1 - t;
+      return {
+        x: u * u * start.x + 2 * u * t * cx + t * t * end.x,
+        y: u * u * start.y + 2 * u * t * cy + t * t * end.y,
+      };
+    }
+    // When the route is crowded, the button can slide along its curve.
+    let label = { x, y };
     let clearance = Infinity;
     if (obstacles.length) {
-      for (const b of obstacles)
-        clearance = Math.min(
-          clearance,
-          Math.hypot(b.x - x, b.y - y) - b.radius - buttonRoom,
-        );
+      clearance = -Infinity;
+      for (const t of [0.5, 0.4, 0.6, 0.3, 0.7, 0.2, 0.8]) {
+        const point = at(t);
+        let space = Infinity;
+        for (const b of bodies)
+          space = Math.min(
+            space,
+            Math.hypot(b.x - point.x, b.y - point.y) - b.radius - buttonRoom,
+          );
+        if (space > clearance) {
+          clearance = space;
+          label = point;
+        }
+        if (space >= 0) break;
+      }
+      if (clearance < 0) clearance -= buttonRoom * 5;
       // Check short chords, not just their endpoints. A long link can skip over a small bubble.
       let last = start;
       for (let i = 1; i <= 12; i++) {
-        const t = i / 12,
-          u = 1 - t;
-        const next = {
-          x: u * u * start.x + 2 * u * t * cx + t * t * end.x,
-          y: u * u * start.y + 2 * u * t * cy + t * t * end.y,
-        };
+        const next = at(i / 12);
         for (const b of obstacles)
           clearance = Math.min(clearance, gapToSegment(b, last, next) - 6);
         last = next;
       }
     }
-    return { link: { path, x, y }, clearance };
+    return { link: { path, ...label }, clearance };
   }
 
   // Try the opposite side before increasing curvature. In a crowded cluster

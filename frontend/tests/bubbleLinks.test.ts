@@ -23,6 +23,7 @@ function verifyArc(
   assert.ok(Math.abs(gap(to, x1, y1)) < 0.001);
   for (const p of bodies)
     assert.ok(gap(p, link.x, link.y) >= 16, "关系按钮被遮住");
+  let distanceToButton = Infinity;
   for (let i = 0; i <= 100; i++) {
     const t = i / 100,
       u = 1 - t;
@@ -30,8 +31,12 @@ function verifyArc(
     const y = u * u * y0 + 2 * t * u * cy + t * t * y1;
     for (const p of bodies)
       assert.ok(gap(p, x, y) >= -0.001, "连线经过泡泡内部");
-    if (i === 50) assert.ok(Math.hypot(x - link.x, y - link.y) < 0.001);
+    distanceToButton = Math.min(
+      distanceToButton,
+      Math.hypot(x - link.x, y - link.y),
+    );
   }
+  assert.ok(distanceToButton < 0.001, "按钮应落在对应的弧线上");
   return link;
 }
 
@@ -52,4 +57,19 @@ test("关系连线能绕开中间的泡泡和偏离中点的小泡泡", () => {
     b = bubble("b", 220, 0, 62);
   verifyArc(a, b, [bubble("c", 0, 0, 70)]);
   verifyArc(a, b, [bubble("c", -90, 24, 28)]);
+});
+
+test("相交的关系给已有按钮留出点击空间", () => {
+  const bubbles = [
+    bubble("a", -200, 0, 64),
+    bubble("b", 200, 0, 64),
+    bubble("c", 0, -200, 64),
+    bubble("d", 0, 200, 64),
+  ];
+  const first = traceLink(bubbles[0], bubbles[1], bubbles);
+  const next = traceLink(bubbles[2], bubbles[3], [
+    ...bubbles,
+    bubble("button", first.x, first.y, 16),
+  ]);
+  assert.ok(Math.hypot(first.x - next.x, first.y - next.y) >= 32);
 });

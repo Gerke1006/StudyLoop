@@ -39,13 +39,14 @@ import {
   popBubble,
   type BubbleStart,
 } from "./bubbleMotion";
+import { bubbleCenters } from "./bubbleLayout";
 import { traceLink } from "./bubbleLinks";
 import BubbleButton, { type Transition } from "./BubbleButton";
 import { scopeOf } from "./domain";
 import type { Course, Concept, Relation } from "./types";
 import { Empty } from "./ui";
 
-const fitOptions = { padding: 0.245, maxZoom: 1.08 };
+const fitOptions = { padding: 0.16, maxZoom: 1.08 };
 
 type Frame = {
   scope: string | null;
@@ -211,48 +212,6 @@ function LinkEdge(props: EdgeProps) {
   );
 }
 const edgeTypes = { connection: LinkEdge };
-function positions(
-  count: number,
-  index: number,
-  outer: boolean,
-  coreCount: number,
-  compact: boolean,
-) {
-  if (!outer && count === 1) return { x: 0, y: 0 };
-  if (!outer && !compact && count <= 4) {
-    // Small sets of bubbles follow a loose wave rather than a grid.
-    const offset =
-      count === 4
-        ? [46, -66, 55, -40]
-        : count === 3
-          ? [42, -52, 28]
-          : [-18, 18];
-    return {
-      x: (index - (count - 1) / 2) * (count === 4 ? 211 : 245),
-      y: offset[index],
-    };
-  }
-  const columns = Math.max(
-    2,
-    Math.ceil(Math.sqrt(coreCount * (compact ? 0.85 : 1.5))),
-  );
-  const rows = Math.ceil(coreCount / columns);
-  if (outer) {
-    const angle = -Math.PI / 2 + (Math.PI * 2 * index) / count;
-    return {
-      x: Math.cos(angle) * Math.max(columns * 115, count * 37, 312),
-      y: Math.sin(angle) * Math.max(rows * 125, count * 32, 232),
-    };
-  }
-  const row = Math.floor(index / columns),
-    col = index % columns,
-    width = Math.min(columns, count - row * columns);
-  return {
-    x: (col - (width - 1) / 2) * (compact ? 209 : 226),
-    y: (row - (rows - 1) / 2) * 195 + (width > 1 && col % 2 ? 22 : -10),
-  };
-}
-
 export default function Graph({
   course,
   trail,
@@ -276,7 +235,7 @@ export default function Graph({
   const canvas = useRef<HTMLDivElement>(null);
   const canvasSize = useCanvasSize(canvas);
   const passage = useRef<Transition | undefined>(
-    start && trail.length
+    start
       ? {
           trail,
           origin: start.origin,
@@ -337,19 +296,24 @@ export default function Graph({
   const all = [...local, ...related];
   const transition =
     passage.current?.trail === trail ? passage.current : undefined;
+  const sizes = all.map((n, i) =>
+    i >= local.length
+      ? Math.min(148, Math.max(126, 110 + n.name.length * 4))
+      : Math.min(
+          174,
+          148 + Math.min(12, (childCounts.get(n.id) ?? 0) * 4) + n.name.length,
+        ),
+  );
+  const centers = bubbleCenters(
+    sizes,
+    local.length,
+    canvasSize.width > 0 && canvasSize.width < 480,
+  );
   const nodes = all.map((n, i) => {
     const other = i >= local.length,
       children = childCounts.get(n.id) ?? 0;
-    const size = other
-      ? Math.min(148, Math.max(126, 110 + n.name.length * 4))
-      : Math.min(174, 148 + Math.min(12, children * 4) + n.name.length);
-    const pos = positions(
-      other ? related.length : local.length,
-      other ? i - local.length : i,
-      other,
-      local.length,
-      canvasSize.width > 0 && canvasSize.width < 480,
-    );
+    const size = sizes[i],
+      pos = centers[i];
     const parent = n.parentId ? byId.get(n.parentId) : undefined;
     return {
       id: n.id,
@@ -400,6 +364,9 @@ export default function Graph({
     const a = positionsById.get(edge.source),
       b = positionsById.get(edge.target);
     if (!a || !b) return [];
+    const link = traceLink(a, b, bodies);
+    // Reserve the relation button when routing the following connections.
+    bodies.push({ id: "label-" + edge.id, x: link.x, y: link.y, radius: 16 });
     return [
       {
         ...edge,
@@ -407,7 +374,7 @@ export default function Graph({
         data: {
           label: edge.explanation,
           open: () => editRelation(edge),
-          link: traceLink(a, b, bodies),
+          link,
         },
       },
     ];

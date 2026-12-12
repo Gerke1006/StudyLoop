@@ -8,7 +8,8 @@ body {
   margin: 0;
   background: var(--paper);
   color: var(--ink);
-  font-family: var(--sans);
+  font-family: var(--body);
+  font-synthesis: none;
   -webkit-font-smoothing: antialiased;
   line-height: 1.55;
   min-height: 100dvh;
@@ -110,7 +111,7 @@ textarea:focus {
 small,
 .muted {
   color: var(--muted);
-  font-size: 13px;
+  font-size: 14px;
 }
 .workspace-title, .panel-heading, .actions {
   display: flex;
@@ -123,7 +124,7 @@ small,
   align-items: center;
   gap: 7px;
   color: var(--accent);
-  font-size: 13px;
+  font-size: 14px;
 }
 h1, h2 { font-weight: 500; line-height: 1.42; }
 h2 { font-size: 20px; }
@@ -144,30 +145,21 @@ h3 { font-size: 17px; }
 .course-meta {
   flex-wrap: wrap;
   gap: 16px;
-  font-size: 13px;
+  font-size: 14px;
   color: var(--muted);
 }
 .course-meta > span {
   gap: 5px;
-}
-.course-meta .demo-label {
-  background: var(--pale);
-  padding: 1px var(--space-sm);
-  border-radius: 16px;
-  color: var(--accent);
-  font-size: 11px;
 }
 .workspace {
   padding-bottom: 54px;
 }
 .workspace-title { margin: 10px 0 16px; }
 .workspace-title h1 {
-  font: 300 clamp(32px,3.25vw,43px)/1.24 var(--display);
+  font: 400 clamp(32px,3.25vw,43px)/1.24 var(--body);
   letter-spacing: .07em;
   margin: 0 0 9px;
   overflow-wrap: anywhere;
-  transform-origin: left center;
-  transform: scaleX(.9);
 }
 .workspace-title .primary {
   flex-shrink: 0;
@@ -253,7 +245,7 @@ h3 { font-size: 17px; }
   background: transparent;
   border: 0;
   color: var(--accent);
-  font-size: 13px;
+  font-size: 14px;
 }
 .canvas {
   position: relative;
@@ -377,9 +369,9 @@ h3 { font-size: 17px; }
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 400;
-  opacity: .82;
+  opacity: .85;
 }
 .bubble.other .bubble-meta {
   display: -webkit-box;
@@ -410,13 +402,13 @@ h3 { font-size: 17px; }
 }
 .aside-card { padding: 12px 0; min-width: 0; }
 .aside-card + .aside-card { border-top: 1px solid var(--line); padding-top: 23px; }
-.topic-number { font: 400 15px var(--display); color: var(--muted); margin-right: 8px; }
+.topic-number { font: 400 15px var(--body); color: var(--muted); margin-right: 8px; }
 .topic-list button[aria-current], .topic-list button[aria-current] .topic-number { color: var(--gold); }
 .aside-card h2, .pad h2, .summary h3 {
   display: flex;
   align-items: center;
   gap: 9px;
-  font: 400 17px/1.45 var(--display);
+  font: 400 17px/1.45 var(--body);
   letter-spacing: .04em;
 }
 .count {
@@ -497,7 +489,7 @@ h3 { font-size: 17px; }
   border: 0;
   color: var(--accent);
   padding: 3px;
-  font-size: 13px;
+  font-size: 14px;
 }
 .actions {
   justify-content: flex-end;
@@ -538,7 +530,7 @@ dialog::backdrop {
   gap: 6px;
   margin: 15px 0;
   color: var(--muted);
-  font-size: 13px;
+  font-size: 14px;
 }
 .field input,
 .field textarea,
@@ -565,7 +557,7 @@ dialog::backdrop {
   gap: var(--space-sm);
 }
 .select-inline {
-  font-size: 13px;
+  font-size: 14px;
   color: var(--muted);
 }
 .filters {
@@ -574,7 +566,7 @@ dialog::backdrop {
 }
 .filters select,
 .group-toggle {
-  font-size: 13px;
+  font-size: 14px;
 }
 .group-toggle.active {
   background: var(--pale);
@@ -638,7 +630,7 @@ dialog::backdrop {
   font-size: 14px;
 }
 .doc-item select {
-  font-size: 13px;
+  font-size: 14px;
   padding: 5px;
 }
 .status.ready {
@@ -678,7 +670,7 @@ dialog::backdrop {
 .group-heading {
   background: var(--canvas);
   color: var(--accent);
-  font-size: 13px;
+  font-size: 14px;
   padding: 6px 10px;
 }
 .drawer {
@@ -714,7 +706,7 @@ dialog::backdrop {
   gap: 7px;
 }
 .rating > span {
-  font-size: 13px;
+  font-size: 14px;
   color: var(--muted);
 }
 .rating > div {
@@ -725,7 +717,7 @@ dialog::backdrop {
   width: 29px;
   height: 29px;
   padding: 0;
-  font-size: 13px;
+  font-size: 14px;
 }
 .rating .clear-rating {
   width: auto;
@@ -778,7 +770,7 @@ dialog::backdrop {
   display: flex;
   align-items: center;
   gap: 7px;
-  font-size: 13px;
+  font-size: 14px;
   color: var(--accent);
   overflow-wrap: anywhere;
 }
@@ -832,7 +824,7 @@ dialog::backdrop {
     margin: var(--space-md) 0;
   }
   .workspace-title .primary {
-    font-size: 13px;
+    font-size: 14px;
     padding: var(--space-sm) 11px;
   }
   .course-meta {
@@ -844,7 +836,7 @@ dialog::backdrop {
     margin-bottom: 13px;
   }
   .tabs button {
-    font-size: 13px;
+    font-size: 14px;
   }
   .canvas {
     height: 425px;

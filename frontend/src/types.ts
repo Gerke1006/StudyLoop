@@ -4,7 +4,6 @@ export type CourseSummary = {
   title: string;
   conceptCount: number;
   documentCount: number;
-  isDemo: boolean;
 };
 export type Source = { documentId: string; filename: string; text: string };
 export type Concept = {
@@ -39,7 +38,6 @@ export type Question = {
 export type Course = {
   id: string;
   title: string;
-  isDemo: boolean;
   documents: Material[];
   concepts: Concept[];
   relations: Relation[];

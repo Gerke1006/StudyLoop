@@ -1,24 +1,12 @@
-@font-face {
-  font-family: "Night Sans";
-  src: url("/fonts/night-title.woff2") format("woff2");
-  font-weight: 300;
-  font-display: swap;
-}
-@font-face {
-  font-family: "Night Narrow";
-  src: url("/fonts/night-latin.woff2") format("woff2");
-  font-weight: 400;
-  font-display: swap;
-}
+@import url("./wenkai.css");
+
 :root {
   color-scheme: dark;
-  --sans: "Inter", "Segoe UI", "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
-  --display: "Night Narrow", "Night Sans", var(--sans);
+  --body: "StudyLoop WenKai", "PingFang SC", "Microsoft YaHei", sans-serif;
   --ivory: #fff1ce;
   --gold: #efc384;
   --gold-soft: #fbd69c;
   --midnight: #091527;
-  --mist: #a5b9d5;
   --bubble-blue: #91baff;
   --bubble-mint: #89ded1;
   --bubble-cream: #ffe1a6;
@@ -26,7 +14,6 @@
   --bubble-ink: #0b2041;
   --paper: #091527;
   --surface: #101f35;
-  --surface-raised: #1b2842;
   --ink: #f3f5f8;
   --muted: #a8b8ce;
   --accent: #b8d7f3;
@@ -36,7 +23,6 @@
   --canvas: #101d36;
   --graph-link: #f1d29c;
   --graph-blue-edge: #79a4f7;
-  --related-edge: #baaae9;
   --line: #2b3951;
   --strong-line: #4a607f;
   --focus: #8ce4ff;
@@ -45,7 +31,6 @@
   --error-bg: #462831;
   --r-sm: 9px;
   --r-md: 16px;
-  --r-lg: 22px;
   --shadow: 0 4px 16px #04081130;
   --modal-shadow: 0 22px 70px #01061775;
   --backdrop: #040a18aa;
@@ -54,5 +39,4 @@
   --space-sm: 8px;
   --space-md: 14px;
   --space-lg: 20px;
-  --space-xl: 28px;
 }
