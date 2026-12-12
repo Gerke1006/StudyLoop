@@ -1,0 +1,66 @@
+/* The sky spans the hero; the observatory stays on the right as it narrows. */
+.observatory {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  container-type: size;
+  isolation: isolate;
+  background: #0d1b40;
+}
+.observatory-scene {
+  position: absolute;
+  width: max(100%, 322.223cqh);
+  height: auto;
+  bottom: 0;
+  left: 71%;
+  transform: translateX(-71%);
+}
+.observatory::after,
+.observatory::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 1;
+}
+.observatory::before {
+  background: linear-gradient(93deg, #0c1935 1%, #0c1935e6 19%, #0c19359e 31%, #0c193500 54%);
+}
+.observatory::after {
+  background: url("data:image/svg+xml,%3Csvg viewBox='0 0 144 144' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='grain'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.81' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='144' height='144' filter='url(%23grain)' opacity='.92'/%3E%3C/svg%3E") repeat;
+  background-size: 144px;
+  mix-blend-mode: soft-light;
+  opacity: .53;
+}
+@container (aspect-ratio < 2.2) {
+  .observatory-scene {
+    left: 76%;
+    width: 287cqh;
+    mask-image: linear-gradient(transparent, black 13%);
+  }
+}
+@container (aspect-ratio < 1.65) {
+  .observatory-scene {
+    width: 221cqh;
+    left: 73%;
+    mask-image: linear-gradient(transparent, black 18%);
+  }
+}
+@media (max-width: 640px) {
+  .observatory::before {
+    background: linear-gradient(140deg, #0d1b40 4%, #0d1b4080 38%, #0d1b4000 66%);
+  }
+}
+.obs-meteor { opacity: 0; }
+@media (prefers-reduced-motion: no-preference) {
+  .obs-meteor { animation: obs-shoot 11s linear infinite 1.4s; }
+  .obs-scope-joint { transform-origin: 843px 132px; transition: transform 750ms cubic-bezier(.23,.75,.25,1); }
+  .feature:is(:hover, :focus-within) .obs-scope-joint { transform: rotate(-7deg); }
+}
+@keyframes obs-shoot {
+  0% { transform: translate(164px,-89px); opacity: 0; }
+  2% { opacity: .9; }
+  5% { transform: translate(-1px,1px); opacity: .8; }
+  7%, 100% { transform: translate(-69px,37px); opacity: 0; }
+}

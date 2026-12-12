@@ -15,7 +15,6 @@ import {
   FileStack,
   FileText,
   FolderOpen,
-  LibraryBig,
   List,
   Network,
   NotebookPen,
@@ -26,6 +25,7 @@ import { request } from "./api";
 import { useCourseView } from "./useCourseView";
 import { lineage } from "./domain";
 import type { Course, Mutate, Relation, Tab } from "./types";
+import type { TopicEntry } from "./bubbleMotion";
 import Graph from "./Graph";
 import Concepts from "./Concepts";
 import Materials from "./Materials";
@@ -66,17 +66,24 @@ const ViewPanel = memo(
 export default function Workspace({
   courseId,
   initialCourse,
+  initialTopic,
 }: {
   courseId: string;
   initialCourse?: Course;
+  initialTopic?: TopicEntry;
 }) {
   const base = "/courses/" + encodeURIComponent(courseId);
+  const entry = initialCourse?.concepts.find((n) => n.id === initialTopic?.id);
+  const enterBranch =
+    entry && initialCourse?.concepts.some((n) => n.parentId === entry.id);
   const [savedCourse, setCourse] = useState<Course | null>(() =>
       initialCourse?.id === courseId ? initialCourse : null,
     ),
     [error, setError] = useState(""),
-    [trail, setTrail] = useState<string[]>([]),
-    [detail, setDetail] = useState<{ id: string; exam: boolean } | null>(null);
+    [trail, setTrail] = useState<string[]>(enterBranch ? [entry.id] : []),
+    [detail, setDetail] = useState<{ id: string; exam: boolean } | null>(
+      entry && !enterBranch ? { id: entry.id, exam: false } : null,
+    );
   const [edge, setEdge] = useState<Relation | null>(null),
     [explanation, setExplanation] = useState(""),
     [editing, setEditing] = useState(false);
@@ -227,14 +234,6 @@ export default function Workspace({
   return (
     <MutationError.Provider value={error}>
       <main className="shell workspace" aria-busy={busy > 0}>
-        <div className="workspace-path">
-          <a href="#/">
-            <LibraryBig size={14} />
-            我的课程
-          </a>
-          <ChevronRight size={13} />
-          <span>{course.title}</span>
-        </div>
         <div className="workspace-title">
           <div>
             <h1>{course.title}</h1>
@@ -300,6 +299,7 @@ export default function Workspace({
             <Graph
               course={course}
               trail={trail}
+              start={initialTopic?.start}
               setTrail={(v) => {
                 setHighlighted(null);
                 setTrail(v);
@@ -315,7 +315,7 @@ export default function Workspace({
               upload={() => setTab("materials")}
             />
             <aside className="graph-aside">
-              <section className="surface aside-card">
+              <section className="aside-card">
                 <div className="panel-heading">
                   <h2>
                     <BookOpen size={18} />
@@ -328,13 +328,18 @@ export default function Workspace({
                     {roots.map((r, i) => (
                       <li key={r.id}>
                         <button
+                          aria-current={
+                            trail[0] === r.id ? "location" : undefined
+                          }
                           onClick={() =>
                             course.concepts.some((n) => n.parentId === r.id)
                               ? locate(r.id)
                               : setDetail({ id: r.id, exam: false })
                           }
                         >
-                          <i className={"topic-dot c" + (i % 3)} />
+                          <span className="topic-number" aria-hidden="true">
+                            {String(i + 1).padStart(2, "0")}
+                          </span>
                           <span>{r.name}</span>
                           <ChevronRight size={15} />
                         </button>
@@ -345,7 +350,7 @@ export default function Workspace({
                   <Empty>等待导入资料</Empty>
                 )}
               </section>
-              <section className="surface aside-card">
+              <section className="aside-card">
                 <div className="panel-heading">
                   <h2>
                     <FileText size={17} />

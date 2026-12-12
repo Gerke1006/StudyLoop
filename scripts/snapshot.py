@@ -35,7 +35,8 @@ def run(url, output, channel):
         errors = []
         page.on("pageerror", lambda error: errors.append(str(error)))
         page.goto(url, wait_until="domcontentloaded")
-        page.get_by_role("button", name="探索知识图").wait_for()
+        topics = page.locator("button.topic-jump")
+        topics.first.wait_for()
         page.evaluate("document.fonts.ready.then(() => true)")
         page.screenshot(path=output / "courses.png", animations="disabled")
         page.get_by_role("button", name="探索知识图").click()
@@ -43,8 +44,11 @@ def run(url, output, channel):
         def bubble(name):
             return page.locator("button.bubble").filter(has=page.get_by_text(name, exact=True))
 
-        bubble("锁").click()
+        # A quick second click during the split must not zoom or skip a level.
+        bubble("锁").dblclick()
         expect(bubble("锁")).to_have_count(0)
+        expect(bubble("死锁")).to_be_visible()
+        check_graph_fits(page)
         bubble("死锁").click()
         expect(bubble("一次性申请全部资源")).to_be_visible()
         page.locator("button.edge-dot").first.wait_for()
@@ -106,6 +110,16 @@ def run(url, output, channel):
         check_graph_fits(page)
         page.screenshot(path=output / "mobile-map.png", animations="disabled")
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1"), "mobile graph overflows"
+        page.get_by_role("button", name="StudyLoop 课程首页").click()
+        topics.first.wait_for()
+        page.screenshot(path=output / "mobile-home.png", animations="disabled")
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1"), "mobile home overflows"
+        topics.filter(has_text="锁").first.press("Enter")
+        expect(bubble("死锁")).to_be_focused()
+        bubble("死锁").press("Enter")
+        expect(bubble("死锁的必要条件")).to_be_focused()
+        page.get_by_role("button", name="上一层", exact=True).press("Enter")
+        expect(bubble("死锁")).to_be_focused()
         assert not errors, errors
         browser.close()
 

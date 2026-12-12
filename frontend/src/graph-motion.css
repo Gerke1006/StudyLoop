@@ -8,8 +8,9 @@
 
 @keyframes graph-link-appear {
   0%,
-  30% {
+  58% {
     opacity: 0;
+    pointer-events: none;
   }
   100% {
     opacity: 1;
@@ -21,4 +22,35 @@
     width: 42px;
     height: 42px;
   }
+}
+
+/* One circular skin contracts, opens at the center, then vanishes.
+   The droplets use em so the whole burst follows the current zoom. */
+.bubble-pop {
+  z-index: 20;
+  width: 0;
+  height: 0;
+  pointer-events: none;
+  display: grid;
+  place-content: center;
+}
+.bubble-pop::before, .bubble-pop i {
+  border-radius: 50%;
+  grid-area: 1/1;
+  place-self: center;
+}
+.bubble-pop::before {
+  content: "";
+  width: 1em;
+  height: 1em;
+  box-sizing: border-box;
+  border: solid currentColor;
+  animation: pop-skin 225ms ease-out both;
+}
+.bubble-pop i { display: block; background: currentColor; }
+@keyframes pop-skin {
+  0% { transform: scale(1); border-width: .5em; }
+  26% { transform: scale(.85, .82); border-width: .5em; }
+  56% { transform: scale(1.07); border-width: .032em; opacity: 1; }
+  100% { transform: scale(1.34); border-width: 1px; opacity: 0; }
 }

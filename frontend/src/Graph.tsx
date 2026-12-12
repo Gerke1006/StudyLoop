@@ -7,18 +7,14 @@ import {
   type RefObject,
 } from "react";
 import {
-  Background,
   BaseEdge,
   EdgeLabelRenderer,
   Handle,
   Position,
   ReactFlow,
   Controls,
-  getStraightPath,
-  getNodesBounds,
   getViewportForBounds,
   useReactFlow,
-  type ReactFlowInstance,
   type Rect,
   type Viewport,
   type XYPosition,
@@ -35,22 +31,22 @@ import {
   Maximize2,
   Network,
   ScanText,
-  Waypoints,
+  Link2,
 } from "lucide-react";
+import {
+  motionMs,
+  reducedMotion,
+  popBubble,
+  type BubbleStart,
+} from "./bubbleMotion";
+import { traceLink } from "./bubbleLinks";
+import BubbleButton, { type Transition } from "./BubbleButton";
 import { scopeOf } from "./domain";
 import type { Course, Concept, Relation } from "./types";
 import { Empty } from "./ui";
 
-const fitOptions = { padding: 0.28, maxZoom: 1.05 };
-const reducedMotion = () =>
-  window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-const motionMs = 310;
-type Transition = {
-  scope: string | null;
-  origin?: XYPosition;
-  focusId?: string;
-  focusFirst?: boolean;
-};
+const fitOptions = { padding: 0.245, maxZoom: 1.08 };
+
 type Frame = {
   scope: string | null;
   width: number;
@@ -140,10 +136,9 @@ function Camera({
         ? saved.view
         : fitted;
     previous.current = { scope, width, height, geometry };
-    void flow.setViewport(target, {
-      duration: !last || last.scope === scope || reducedMotion() ? 0 : motionMs,
-      interpolate: "linear",
-    });
+    // Install the destination camera before unfolding the new level.
+    // This keeps a tap under the pointer even if the two levels use different zooms.
+    void flow.setViewport(target);
   }, [bounds, canvas, flow, scope, size]);
   return null;
 }
@@ -158,65 +153,33 @@ type BubbleData = {
   center: XYPosition;
   transition?: Transition;
   keyboardTarget: boolean;
-  open: (origin: DOMRect, keyboard: boolean) => void;
+  open: (button: HTMLButtonElement, keyboard: boolean) => void;
 };
 function Bubble({ data }: NodeProps<Node<BubbleData>>) {
-  const button = useRef<HTMLButtonElement>(null);
-  const { transition, center, keyboardTarget } = data;
-  useLayoutEffect(() => {
-    const el = button.current;
-    if (!el || !transition) return;
-    if (keyboardTarget) el.focus({ preventScroll: true });
-    if (reducedMotion()) return;
-    const origin = transition.origin;
-    const start = origin
-      ? `translate(${origin.x - center.x}px, ${origin.y - center.y}px) scale(.36)`
-      : "scale(.88)";
-    const easing = getComputedStyle(el).getPropertyValue("--ease-out").trim();
-    const animation = el.animate(
-      [
-        { transform: start, opacity: origin ? 0.22 : 0.55 },
-        { transform: "translate(0, 0) scale(1)", opacity: 1 },
-      ],
-      { duration: motionMs, easing },
-    );
-    return () => animation.cancel();
-  }, [transition, center.x, center.y, keyboardTarget]);
   return (
     <>
       <Handle type="target" position={Position.Top} />
-      <button
-        ref={button}
+      <BubbleButton
         title={data.name}
         className={
-          "bubble " +
-          (data.related ? "other" : "inside") +
-          " tint-" +
-          (data.index % 3) +
-          (data.active ? " focused" : "")
+          (data.related ? "other" : "inside") + (data.active ? " focused" : "")
         }
-        onClick={(event) =>
-          data.open(
-            event.currentTarget.getBoundingClientRect(),
-            event.detail === 0,
-          )
-        }
-        style={
-          {
-            "--size": data.size + "px",
-          } as React.CSSProperties
-        }
+        size={data.size}
+        index={data.index}
+        onOpen={data.open}
+        transition={data.transition}
+        keyboardTarget={data.keyboardTarget}
       >
         <span className="bubble-name">{data.name}</span>
         <span className="bubble-meta">{data.meta}</span>
-      </button>
+      </BubbleButton>
       <Handle type="source" position={Position.Bottom} />
     </>
   );
 }
 const nodeTypes = { bubble: Bubble };
 function LinkEdge(props: EdgeProps) {
-  const [path, x, y] = getStraightPath(props);
+  const { path, x, y } = props.data!.link as ReturnType<typeof traceLink>;
   return (
     <>
       <BaseEdge
@@ -224,8 +187,7 @@ function LinkEdge(props: EdgeProps) {
         path={path}
         style={{
           stroke: "var(--graph-link)",
-          strokeWidth: 2,
-          strokeDasharray: "4 5",
+          strokeWidth: 1.5,
         }}
         interactionWidth={34}
       />
@@ -242,7 +204,7 @@ function LinkEdge(props: EdgeProps) {
             (props.data?.open as () => void)();
           }}
         >
-          <Waypoints size={13} />
+          <Link2 size={15} />
         </button>
       </EdgeLabelRenderer>
     </>
@@ -257,6 +219,19 @@ function positions(
   compact: boolean,
 ) {
   if (!outer && count === 1) return { x: 0, y: 0 };
+  if (!outer && !compact && count <= 4) {
+    // Small sets of bubbles follow a loose wave rather than a grid.
+    const offset =
+      count === 4
+        ? [46, -66, 55, -40]
+        : count === 3
+          ? [42, -52, 28]
+          : [-18, 18];
+    return {
+      x: (index - (count - 1) / 2) * (count === 4 ? 211 : 245),
+      y: offset[index],
+    };
+  }
   const columns = Math.max(
     2,
     Math.ceil(Math.sqrt(coreCount * (compact ? 0.85 : 1.5))),
@@ -265,22 +240,23 @@ function positions(
   if (outer) {
     const angle = -Math.PI / 2 + (Math.PI * 2 * index) / count;
     return {
-      x: Math.cos(angle) * Math.max(columns * 115, count * 32, 285),
-      y: Math.sin(angle) * Math.max(rows * 107, count * 20, 210),
+      x: Math.cos(angle) * Math.max(columns * 115, count * 37, 312),
+      y: Math.sin(angle) * Math.max(rows * 125, count * 32, 232),
     };
   }
   const row = Math.floor(index / columns),
     col = index % columns,
     width = Math.min(columns, count - row * columns);
   return {
-    x: (col - (width - 1) / 2) * (compact ? 165 : 197),
-    y: (row - (rows - 1) / 2) * 154 + (width > 1 && col % 2 ? 22 : -10),
+    x: (col - (width - 1) / 2) * (compact ? 209 : 226),
+    y: (row - (rows - 1) / 2) * 195 + (width > 1 && col % 2 ? 22 : -10),
   };
 }
 
 export default function Graph({
   course,
   trail,
+  start,
   setTrail,
   highlight,
   select,
@@ -289,6 +265,7 @@ export default function Graph({
 }: {
   course: Course;
   trail: string[];
+  start?: BubbleStart;
   highlight: string | null;
   setTrail: (trail: string[]) => void;
   select: (id: string) => void;
@@ -298,10 +275,16 @@ export default function Graph({
   const [expanded, setExpanded] = useState(false);
   const canvas = useRef<HTMLDivElement>(null);
   const canvasSize = useCanvasSize(canvas);
-  const flow = useRef<Pick<ReactFlowInstance, "screenToFlowPosition"> | null>(
-    null,
+  const passage = useRef<Transition | undefined>(
+    start && trail.length
+      ? {
+          trail,
+          origin: start.origin,
+          returning: false,
+          focusFirst: start.keyboard,
+        }
+      : undefined,
   );
-  const passage = useRef<Transition | undefined>(undefined);
   const { byId, childCounts } = useMemo(() => {
     const byId = new Map(course.concepts.map((n) => [n.id, n]));
     const childCounts = new Map<string, number>();
@@ -317,17 +300,13 @@ export default function Graph({
     () => scopeOf(course, current),
     [course, current],
   );
-  function navigate(next: string[], keyboard: boolean, origin?: DOMRect) {
+  function navigate(next: string[], keyboard: boolean, origin?: XYPosition) {
     const scope = next.at(-1) ?? null;
     if (scope === current) return;
     passage.current = {
-      scope,
-      origin:
-        origin &&
-        flow.current?.screenToFlowPosition({
-          x: origin.x + origin.width / 2,
-          y: origin.y + origin.height / 2,
-        }),
+      trail: next,
+      returning: next.length < validTrail.length,
+      origin,
       focusId:
         keyboard && next.length < validTrail.length
           ? validTrail[next.length]
@@ -336,13 +315,13 @@ export default function Graph({
     };
     setTrail(next);
   }
-  function explore(n: Concept, origin: DOMRect, keyboard: boolean) {
+  function explore(n: Concept, button: HTMLButtonElement, keyboard: boolean) {
     if (childCounts.has(n.id)) {
       const before = validTrail.indexOf(n.id);
       navigate(
         before < 0 ? [...validTrail, n.id] : validTrail.slice(0, before + 1),
         keyboard,
-        origin,
+        popBubble(button, keyboard).origin,
       );
     } else select(n.id);
   }
@@ -357,13 +336,13 @@ export default function Graph({
   }, [expanded]);
   const all = [...local, ...related];
   const transition =
-    passage.current?.scope === current ? passage.current : undefined;
+    passage.current?.trail === trail ? passage.current : undefined;
   const nodes = all.map((n, i) => {
     const other = i >= local.length,
       children = childCounts.get(n.id) ?? 0;
     const size = other
-      ? Math.min(136, Math.max(108, 91 + n.name.length * 4))
-      : Math.min(148, Math.max(117, 103 + n.name.length * 3));
+      ? Math.min(148, Math.max(126, 110 + n.name.length * 4))
+      : Math.min(174, 148 + Math.min(12, children * 4) + n.name.length);
     const pos = positions(
       other ? related.length : local.length,
       other ? i - local.length : i,
@@ -387,27 +366,52 @@ export default function Graph({
             ? children + " 个子知识点"
             : "查看内容",
         related: other,
-        index: i,
+        index: other
+          ? 1 + ((i - local.length) % 2) * 2
+          : (i + validTrail.length) % 4,
         active: n.id === highlight,
         center: pos,
         transition,
         keyboardTarget:
           transition?.focusId === n.id ||
           (transition?.focusFirst === true && i === 0),
-        open: (origin: DOMRect, keyboard: boolean) =>
-          explore(n, origin, keyboard),
+        open: (button: HTMLButtonElement, keyboard: boolean) =>
+          explore(n, button, keyboard),
       },
     };
   });
-  const bounds = getNodesBounds(nodes);
-  const ids = new Set(all.map((n) => n.id));
-  const edges = course.relations
-    .filter((e) => ids.has(e.source) && ids.has(e.target))
-    .map((e) => ({
-      ...e,
-      type: "connection",
-      data: { label: e.explanation, open: () => editRelation(e) },
-    }));
+  const left = Math.min(...nodes.map((n) => n.position.x));
+  const top = Math.min(...nodes.map((n) => n.position.y));
+  const bounds = nodes.length
+    ? {
+        x: left,
+        y: top,
+        width: Math.max(...nodes.map((n) => n.position.x + n.width)) - left,
+        height: Math.max(...nodes.map((n) => n.position.y + n.height)) - top,
+      }
+    : { x: 0, y: 0, width: 0, height: 0 };
+  const bodies = nodes.map(({ id, width, data }) => ({
+    id,
+    radius: width / 2,
+    ...data.center,
+  }));
+  const positionsById = new Map(bodies.map((body) => [body.id, body]));
+  const edges = course.relations.flatMap((edge) => {
+    const a = positionsById.get(edge.source),
+      b = positionsById.get(edge.target);
+    if (!a || !b) return [];
+    return [
+      {
+        ...edge,
+        type: "connection",
+        data: {
+          label: edge.explanation,
+          open: () => editRelation(edge),
+          link: traceLink(a, b, bodies),
+        },
+      },
+    ];
+  });
   return (
     <div
       className={"graph-panel " + (expanded ? "expanded" : "")}
@@ -446,25 +450,12 @@ export default function Graph({
         </button>
       </div>
       <div className="canvas" ref={canvas}>
-        <div className="map-key">
-          <span>
-            <i />
-            当前主题
-          </span>
-          <span>
-            <i />
-            关联主题
-          </span>
-        </div>
         {all.length > 0 ? (
           <ReactFlow
             nodes={nodes}
             edges={edges}
             nodeTypes={nodeTypes}
             edgeTypes={edgeTypes}
-            onInit={(instance) => {
-              flow.current = instance;
-            }}
             ariaLabelConfig={{
               "controls.ariaLabel": "画布视角",
               "controls.zoomIn.ariaLabel": "放大知识图",
@@ -481,11 +472,11 @@ export default function Graph({
             minZoom={0.05}
             maxZoom={2}
             panOnScroll={false}
+            zoomOnDoubleClick={false}
             zoomOnScroll={expanded}
             preventScrolling={expanded}
             autoPanOnNodeFocus={false}
           >
-            <Background gap={20} size={1.1} color="var(--graph-grid)" />
             <Controls
               showInteractive={false}
               position="bottom-left"
@@ -514,8 +505,9 @@ export default function Graph({
       </div>
       <div className="graph-footer">
         <div className="graph-hint">
-          <Waypoints size={14} />
-          <span>点开泡泡探索子主题，点连线看关系。拖动画布可移动视角。</span>
+          {related.length > 0
+            ? "虚线环标出关联主题，点连线查看关系"
+            : "点开泡泡，探索知识点"}
         </div>
         {focus && (
           <div className="canvas-actions">

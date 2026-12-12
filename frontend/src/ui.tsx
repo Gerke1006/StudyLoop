@@ -5,7 +5,7 @@ import {
   useRef,
   type ReactNode,
 } from "react";
-import { X, Orbit, Inbox } from "lucide-react";
+import { X, Inbox } from "lucide-react";
 import "./workspace-motion.css";
 
 export const MutationError = createContext("");
@@ -17,9 +17,7 @@ export function MutationFeedback() {
 export function Brand() {
   return (
     <span className="brand">
-      <span className="brand-icon">
-        <Orbit size={23} />
-      </span>
+      <img src="/icon.svg" width="38" height="38" alt="" />
       StudyLoop
     </span>
   );
