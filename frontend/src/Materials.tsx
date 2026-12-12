@@ -3,13 +3,63 @@ import { useRef, useState } from "react";
 import { UploadCloud, FileText, Trash2, RotateCw } from "lucide-react";
 import type { Course, DocKind, Material, Mutate } from "./types";
 import { Dialog, Empty, ErrorBox } from "./ui";
+import { AgentButton, dataNotice, useAgent } from "./Agent";
 
 const statuses = {
   queued: "排队中",
-  processing: "解析中",
+  processing: "整理中",
   ready: "已整理",
   error: "处理失败",
 };
+const stages = {
+  read: "读取原文",
+  select: "筛选候选知识点",
+  extract: "提取知识点和关系",
+  match: "匹配试题与知识点",
+  lookup: "查找相关知识点",
+  verify: "核对原文",
+  repair: "修正结果",
+  merge: "合并结果",
+  done: "整理完成",
+};
+const modes = { local: "本地规则", model: "模型", curated: "外部导入" };
+
+function DocumentStatus({ doc }: { doc: Material }) {
+  const run = doc.agent;
+  const stage = run && [
+    stages[run.stage],
+    run.batch > 0 && run.batches > 0 && `第 ${run.batch}/${run.batches} 批`,
+  ].filter(Boolean).join(" · ");
+  return (
+    <>
+      <small className={"status " + doc.status}>
+        {statuses[doc.status]}
+        {doc.status === "ready" && doc.mode && " · " + (run?.provider || modes[doc.mode])}
+        {stage && doc.status !== "ready" && " · " + stage}
+        {doc.error && " · " + doc.error}
+      </small>
+      {run && (
+        <details className="agent-record">
+          <summary>整理记录</summary>
+          <div>{run.provider} · {run.model}</div>
+          {doc.status === "ready" && <div>{stage}</div>}
+          <div>
+            模型调用 {run.calls} 次 · 查找 {run.lookups} 次 · 修正 {run.repairs} 次
+            {run.tokens !== null && " · " + run.tokens.toLocaleString() + " tokens"}
+          </div>
+          {run.stage === "done" && (
+            <div>
+              {doc.kind === "exam"
+                ? `${run.questions} 道题 · ${run.unmatched} 道未匹配`
+                : `${run.concepts} 个知识点 · ${run.relations} 条关系`}
+            </div>
+          )}
+        </details>
+      )}
+    </>
+  );
+}
+
 export default function Materials({
   course,
   mutate,
@@ -17,15 +67,19 @@ export default function Materials({
   course: Course;
   mutate: Mutate;
 }) {
+  const { config, failed, refresh } = useAgent();
+  const disabled = !config?.configured;
   const input = useRef<HTMLInputElement>(null),
     [kind, setKind] = useState<DocKind>("material"),
     [uploading, setUploading] = useState(false),
     [drag, setDrag] = useState(false),
     [exam, setExam] = useState<Material | null>(null),
+    [reanalyze, setReanalyze] = useState<Material | null>(null),
+    [submitting, setSubmitting] = useState(false),
     [remove, setRemove] = useState<Material | null>(null),
     [issue, setIssue] = useState("");
   async function send(files: FileList | null) {
-    if (!files || uploading) return;
+    if (!files || uploading || disabled) return;
     setUploading(true);
     setIssue("");
     for (const file of Array.from(files)) {
@@ -59,6 +113,7 @@ export default function Materials({
       <input
         ref={input}
         type="file"
+        disabled={disabled || uploading}
         className="visually-hidden"
         multiple
         accept=".pdf,.pptx,.md,.markdown,.txt"
@@ -67,7 +122,7 @@ export default function Materials({
       />
       <button
         className={"dropzone " + (drag ? "drag" : "")}
-        disabled={uploading}
+        disabled={disabled || uploading}
         onClick={() => input.current?.click()}
         onDragOver={(e) => {
           e.preventDefault();
@@ -84,9 +139,14 @@ export default function Materials({
         <strong>{uploading ? "正在上传…" : "选择文件或拖到这里"}</strong>
         <small>PDF · PPTX · Markdown · TXT</small>
       </button>
-      <p className="upload-note">
-        启用 AI 整理时，本次导入的资料片段会提交给配置的模型服务。
-      </p>
+      <div className="upload-note">
+        <span>
+          {config
+            ? (config.model && config.configured ? "上传、重试或更改文件类型时，" : "") + dataNotice(config)
+            : failed ? "无法读取配置，请打开模型配置重试。" : "正在读取整理方式…"}
+        </span>
+        <AgentButton />
+      </div>
       {issue && <ErrorBox message={issue} />}
       {course.documents.length === 0 ? (
         <Empty>课程里还没有资料。</Empty>
@@ -99,14 +159,12 @@ export default function Materials({
               </span>
               <div className="doc-main">
                 <strong>{d.name}</strong>
-                <small className={"status " + d.status}>
-                  {statuses[d.status]}
-                  {d.error ? " · " + d.error : ""}
-                </small>
+                <DocumentStatus doc={d} />
               </div>
               <select
                 aria-label={d.name + "的类型"}
                 value={d.kind}
+                disabled={disabled}
                 onChange={(e) =>
                   void mutate("/documents/" + d.id, "PATCH", {
                     kind: e.target.value,
@@ -121,9 +179,22 @@ export default function Materials({
                   原题
                 </button>
               )}
+              {d.status === "ready" && (
+                <button
+                  className="text-action"
+                  disabled={disabled || submitting}
+                  onClick={() => {
+                    refresh();
+                    setReanalyze(d);
+                  }}
+                >
+                  重新整理
+                </button>
+              )}
               {d.status === "error" && (
                 <button
                   className="icon"
+                  disabled={disabled}
                   aria-label={"重试 " + d.name}
                   onClick={() =>
                     void mutate("/documents/" + d.id + "/retry", "POST")
@@ -150,6 +221,37 @@ export default function Materials({
             questions={course.questions.filter((q) => q.documentId === exam.id)}
             mutate={mutate}
           />
+        </Dialog>
+      )}
+      {reanalyze && (
+        <Dialog title="重新整理" onClose={() => setReanalyze(null)}>
+          <p className="agent-target">重新整理《{reanalyze.name}》？</p>
+          {failed ? (
+            <ErrorBox message="无法读取当前配置。" retry={refresh} />
+          ) : config ? (
+            <div className="agent-info">
+              <strong>{config.provider}{config.model && " · " + config.model}</strong>
+              <p>{dataNotice(config)}</p>
+            </div>
+          ) : (
+            <p role="status">正在读取当前配置…</p>
+          )}
+          <p>成功后将替换这份文件的整理结果，同名知识点的评分会保留。</p>
+          <div className="actions">
+            <button disabled={submitting} onClick={() => setReanalyze(null)}>取消</button>
+            <button
+              className="primary"
+              disabled={disabled || submitting}
+              onClick={async () => {
+                setSubmitting(true);
+                const ok = await mutate("/documents/" + reanalyze.id + "/reanalyze", "POST");
+                setSubmitting(false);
+                if (ok) setReanalyze(null);
+              }}
+            >
+              {submitting ? "正在提交…" : "确认重新整理"}
+            </button>
+          </div>
         </Dialog>
       )}
       {remove && (

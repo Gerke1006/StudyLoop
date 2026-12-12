@@ -7,6 +7,18 @@
   align-items: center;
 }
 .topbar { height: clamp(80px, 10vh, 110px); justify-content: space-between; }
+.nav-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-lg);
+  white-space: nowrap;
+}
+.nav-actions .agent-link {
+  color: var(--muted);
+  font-size: 16px;
+  padding-block: var(--space-sm);
+}
+.nav-actions .agent-link:hover { color: var(--ivory); }
 .brand-btn, .brand-btn:hover { background: none; border: none; padding: 0; }
 .brand { gap: 10px; font-size: 30px; line-height: 1; color: var(--ivory); }
 .brand img { transition: transform 480ms var(--ease-out); }
@@ -77,6 +89,12 @@
   .course-grid .course-card { width: min(60vw,220px); }
 }
 @media (max-width: 475px) {
+  .nav-actions { gap: var(--space-sm); }
+  .nav-actions .agent-link { font-size: 14px; }
+  .nav-actions .agent-link svg { display: none; }
   .course-card:nth-child(odd):not(:only-child) { margin-right: 21%; }
   .course-card:nth-child(even) { margin-left: 21%; }
+}
+@media (max-width: 370px) {
+  .topbar .brand { font-size: 0; gap: 0; }
 }

@@ -5,6 +5,7 @@ import Home from "./Home";
 import type { BubbleStart } from "./bubbleMotion";
 import Workspace from "./Workspace";
 import { Brand } from "./ui";
+import { AgentProvider, AgentButton } from "./Agent";
 import { courseHref, parseCourseRoute } from "./courseRoute";
 import "./style.css";
 
@@ -40,17 +41,20 @@ function App() {
         >
           <Brand />
         </button>
-        {id ? (
-          <button className="nav-home" onClick={home}>
-            <ChevronLeft size={16} />
-            我的课程
-          </button>
-        ) : (
-          <button className="nav-home" onClick={() => setCreating(true)}>
-            <Plus size={16} />
-            新建课程
-          </button>
-        )}
+        <div className="nav-actions">
+          <AgentButton />
+          {id ? (
+            <button className="nav-home" onClick={home}>
+              <ChevronLeft size={16} />
+              我的课程
+            </button>
+          ) : (
+            <button className="nav-home" onClick={() => setCreating(true)}>
+              <Plus size={16} />
+              新建课程
+            </button>
+          )}
+        </div>
       </header>
       {id ? (
         <Workspace key={id} courseId={id} start={entry.current?.start} />
@@ -67,4 +71,8 @@ function App() {
     </>
   );
 }
-createRoot(document.getElementById("root")!).render(<App />);
+createRoot(document.getElementById("root")!).render(
+  <AgentProvider>
+    <App />
+  </AgentProvider>,
+);

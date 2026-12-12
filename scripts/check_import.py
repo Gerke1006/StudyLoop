@@ -28,6 +28,10 @@ def check_model(url):
                 "## 一次性申请全部资源\n一次性申请全部资源破坏了请求与保持条件，从而实现死锁预防。")
     exam = "1. 一次性申请全部资源破坏了死锁的哪个必要条件？\n2. 死锁预防的基本思想是什么？"
     with httpx.Client(base_url=url.rstrip("/") + "/api", timeout=15) as client:
+        response = client.get("agent")
+        response.raise_for_status()
+        config = response.json()
+        assert config["model"] and config["configured"], "请先在服务端启用模型"
         created = client.post("courses", json={"title": "验收样课 · 并发控制"})
         created.raise_for_status()
         course = "courses/" + created.json()["id"]
@@ -43,6 +47,16 @@ def check_model(url):
         _, graph = import_file(client, course, "自编小测.txt", exam, "exam", 240)
         assert all(d["mode"] == "model" for d in graph["documents"]), "此检查需要启用真实模型"
         assert len(graph["questions"]) == 2 and all(q["conceptIds"] and q["text"] in exam for q in graph["questions"])
+        for q, name in zip(graph["questions"], ("一次性申请全部资源", "死锁预防")):
+            assert by_name[name]["id"] in q["conceptIds"], "与讲义中的目标考点未对齐"
+        assert "循环等待条件" not in {n["name"] for n in graph["concepts"]}, "试卷新增了题干里没有的推测答案"
+        for doc in graph["documents"]:
+            run = doc["agent"]
+            assert run["stage"] == "done" and run["model"] == config["model"]
+            assert run["batches"] <= run["calls"] <= run["batches"] * config["maxCallsPerBatch"]
+            print(f'{doc["kind"]} {run["model"]}: {run["calls"]} calls, {run["lookups"]} lookups, '
+                  f'{run["repairs"]} repairs, {run["tokens"]} tokens, {run["concepts"]} concepts, '
+                  f'{run["relations"]} relations, {run["questions"]} questions ({run["unmatched"]} unmatched)')
     print("Passed live model import, hierarchy, supported relation and exam mapping on the sample.")
 
 

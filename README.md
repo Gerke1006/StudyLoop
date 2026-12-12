@@ -24,11 +24,32 @@ docker compose up --build -d
 2. 在图或清单中打开知识点。按来源拆分误合并的概念，改写或删除错误关系，给每个概念打 1–5 分。补传资料会保留已有评分和人工更正。
 3. 上传往年试卷时选「试卷」。知识清单优先按不同试卷的覆盖数排序，再按题数排序。点开计数即可核对原题和修改归属。分支内同一份卷子只计一次。
 
-### 配置 AI 整理
+### 配置课程整理 Agent
 
-将 `.env.example` 复制为 `.env`，填写模型服务的 `STUDYLOOP_MODEL`、`OPENAI_BASE_URL` 和 `OPENAI_API_KEY`，再执行 `docker compose up -d`。服务需支持 OpenAI 兼容的 Chat Completions，地址填到 `/v1` 这一层。默认使用 JSON Schema 约束输出；只支持 JSON 对象格式的提供商可设 `STUDYLOOP_MODEL_FORMAT=json_object`。启用模型后，上传资料的文本片段会交给所配置的服务。密钥留在服务端。
+首页右上角的「模型配置」显示服务商、模型、是否启用嵌入检索，以及哪些资料会发往外部。这里的「已配置」只表示服务端填好了必要参数。连通性要以一次真实整理为准。
 
-未配置模型时，资料在本地整理，依据标题、定义和文中出现的知识点生成结果。需要跨文件语义判断、自动撰写关系句时启用模型。在 PostgreSQL 模式中可另设 `STUDYLOOP_EMBEDDING_MODEL`，使用 pgvector 为模型找出相关候选概念。
+**硅基流动 + DeepSeek V4 Flash**。首次使用时，把 `.env.example` 复制成项目根目录下的 `.env`。已有文件只改下面两项，保留原来的端口和数据库配置。
+
+```dotenv
+STUDYLOOP_PROVIDER=siliconflow
+SILICONFLOW_API_KEY=填入自己的密钥
+```
+
+执行 `docker compose up --build -d`，刷新页面。之前若在 `COMPOSE_FILE` 里加了 `compose.local-model.yaml`，切换到云端时移除这项覆盖。预设固定使用[硅基流动的接口](https://docs.siliconflow.cn/docs/api/chat-completions-post)和 `deepseek-ai/DeepSeek-V4-Flash`，无需再填兼容接口配置。密钥只放服务端，勿提交 `.env`，也不要分享展开后的 Compose 配置。
+
+**在资料库看结果**。上传讲义会生成知识点和关系，上传试卷会给原题匹配考点。展开「整理记录」可以查看实际模型、批次、调用次数、查找和纠错次数。服务返回完整用量时也显示 token 总数。切换服务不会批量处理旧文件。单独点「重新整理」并确认，成功后才替换结果，同名知识点保留评分。旧文件可能没有运行记录。
+
+- 云端会收到当前文件的文本片段和本课候选知识点名称。重试、更改文件类型和重新整理也会触发调用，按服务商规则计费。请只处理有权发送的内容。
+- 默认 `STUDYLOOP_PROVIDER=compatible`。不填 `STUDYLOOP_MODEL` 时只按本地规则整理。接其他 Chat Completions 服务时填写 `STUDYLOOP_MODEL`、`OPENAI_BASE_URL`（到 `/v1`）和 `OPENAI_API_KEY`。输出格式可选 `json_schema` 或 `json_object`。
+- 在 PostgreSQL 中可选配 `STUDYLOOP_EMBEDDING_MODEL`，通过 pgvector 查相似知识点。嵌入服务会收到文本片段、概念名和摘要。若地址与整理模型不同，需要单独设置 `STUDYLOOP_EMBEDDING_BASE_URL` 和 `STUDYLOOP_EMBEDDING_API_KEY`。
+
+### Agent 怎么做决定
+
+[编排逻辑](backend/app/agent.py)借鉴了 [LangGraph 的生成与复核流程](https://docs.langchain.com/oss/python/langgraph/workflows-agents)和 [Open Deep Research 的工具调用限制](https://github.com/langchain-ai/open_deep_research/blob/main/src/open_deep_research/deep_researcher.py)。每批单独处理，只有通过检查的概念才会带到下一批。
+
+1. 先挑出本课可能相关的知识点。候选列表放不下全部名称时，Flash 可以调用一次只读工具，在本课目录里按关键词补查最多 12 个名称。
+2. 模型提交概念、联系或题目归属。程序将编号换回原文，丢弃没有有效出处的引用。试卷优先匹配已有知识点。新增考点须在该题原文里出现，试卷不生成概念连线。漏掉的题目仍可人工分配考点。
+3. JSON 无法使用或整批知识点都没有有效引用时，带着具体原因再生成一次。单批最多调用整理模型 3 次，鉴权、网络和额度错误不自动重试。长文件可能包含多批。能找到原文仍不代表模型解释一定正确，请对照原文判断。
 
 文字 PDF 使用 pypdf，PPTX 使用 python-pptx。扫描 PDF 可在 `.env` 设置 `STUDYLOOP_OCR=1`，重新运行 `docker compose up --build -d` 安装并启用中英文 OCR。纯图片幻灯片可先导出成 PDF。
 
@@ -77,6 +98,6 @@ python -m playwright install chromium
 python scripts/snapshot.py --url http://127.0.0.1:8080
 ```
 
-需要检查真实导入和后台队列时，在基础整理实例上运行 `python scripts/check_import.py --url http://127.0.0.1:8080`。它使用独立会话上传自编笔记和试卷，验证导入、重复文件、跨卷计数、删除和隔离。已启用模型的实例可加 `--model`，改用一份并发控制讲义和两道题核对层级、关系依据与考点。
+需要检查真实导入和后台队列时，在基础整理实例上运行 `python scripts/check_import.py --url http://127.0.0.1:8080`。它使用独立会话上传自编笔记和试卷，验证导入、重复文件、跨卷计数、删除和隔离。已启用模型的实例可加 `--model`，用一份自编并发控制讲义和两道题核对层级、关系依据与考点，同时打印实际调用统计。此检查会产生模型用量。
 
 产品范围与验收见[工程计划](StudyLoop-产品与工程实施方案.md)。参与修改前请阅读[开发约束](AGENT.md)。

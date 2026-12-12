@@ -14,6 +14,7 @@ from app.document_text import read_text
 
 @pytest.fixture(autouse=True)
 def disable_external_calls(monkeypatch):
+    monkeypatch.delenv("STUDYLOOP_PROVIDER", raising=False)
     monkeypatch.delenv("STUDYLOOP_MODEL", raising=False)
     monkeypatch.delenv("STUDYLOOP_OCR", raising=False)
 

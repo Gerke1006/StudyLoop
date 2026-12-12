@@ -1,6 +1,8 @@
 """Exercise the public HTTP contract with a real SQLite DB in a temp folder."""
+import json
 import time
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
@@ -21,7 +23,9 @@ def client(tmp_path, monkeypatch):
     monkeypatch.setattr(jobs, "BROKER", None)
     monkeypatch.setattr(storage, "DATA_DIR", tmp_path)
     monkeypatch.delenv("S3_BUCKET", raising=False)
-    monkeypatch.delenv("STUDYLOOP_MODEL", raising=False)
+    for name in ("STUDYLOOP_PROVIDER", "STUDYLOOP_MODEL", "STUDYLOOP_EMBEDDING_MODEL",
+                 "OPENAI_API_KEY", "OPENAI_BASE_URL", "SILICONFLOW_API_KEY"):
+        monkeypatch.delenv(name, raising=False)
     with TestClient(main.app) as api:
         yield api
     engine.dispose()
@@ -43,6 +47,97 @@ def upload(client, path, name, text, kind="material"):
                            data={"kind": kind})
     assert response.status_code == 202, response.text
     return response.json()["id"]
+
+
+@pytest.fixture
+def chat_responses(monkeypatch):
+    """Pass only the in-process API requests through to Starlette."""
+    post = httpx.Client.post
+    monkeypatch.setenv("OPENAI_BASE_URL", "https://other-provider.invalid/v1")
+    monkeypatch.setenv("OPENAI_API_KEY", "unrelated-test-key")
+    replies = []
+    unexpected = False
+
+    def intercept(self, url, **kwargs):
+        nonlocal unexpected
+        if isinstance(self, TestClient):
+            return post(self, url, **kwargs)
+        if not replies:
+            unexpected = True
+            raise AssertionError("Unexpected model call")
+        assert str(url) == "https://api.siliconflow.cn/v1/chat/completions"
+        assert kwargs["headers"]["Authorization"] == "Bearer fictional-test-key"
+        assert kwargs["json"]["model"] == "deepseek-ai/DeepSeek-V4-Flash"
+        # The only prior concept belongs to this same file and is being replaced.
+        assert json.loads(kwargs["json"]["messages"][-1]["content"])["known"] == []
+        status, body = replies.pop(0)
+        return httpx.Response(status, json=body, request=httpx.Request("POST", url))
+
+    monkeypatch.setattr(httpx.Client, "post", intercept)
+    yield replies
+    # Worker exceptions become document errors, so check extra calls here too.
+    assert not unexpected
+
+
+def test_agent_public_configuration_does_not_create_a_session_or_expose_secrets(client, monkeypatch, chat_responses):
+    monkeypatch.setenv("STUDYLOOP_PROVIDER", "siliconflow")
+    public = {"provider": "硅基流动", "model": "deepseek-ai/DeepSeek-V4-Flash", "remote": True,
+              "embeddings": False, "maxCallsPerBatch": 3}
+    for configured in (False, True):
+        if configured:
+            monkeypatch.setenv("SILICONFLOW_API_KEY", "fictional-test-key")
+        response = client.get("/api/agent")
+        assert response.status_code == 200
+        assert "set-cookie" not in response.headers
+        assert response.json() == dict(public, configured=configured)
+
+
+def test_owner_reanalyzes_legacy_document_and_retries_without_losing_ratings(client, monkeypatch, chat_responses):
+    path = "/api/courses/" + client.post("/api/courses", json={"title": "浮岛规划"}).json()["id"]
+    text = "云桥：用浮石连接两座小岛。"
+    docid = upload(client, path, "浮岛笔记.txt", text)
+    cid = wait_for_document(client, path, docid)["concepts"][0]["id"]
+    with main.Session.begin() as db:
+        doc = db.query(database.Document).filter_by(id=docid).one()
+        legacy = dict(doc.result, mode="curated")
+        legacy.pop("agent", None)
+        doc.result = legacy
+    assert client.patch(f"{path}/concepts/{cid}", json={"rating": 4}).is_success
+    before = client.get(path).json()
+    assert before["documents"][0]["agent"] is None
+
+    monkeypatch.setenv("STUDYLOOP_PROVIDER", "siliconflow")
+    monkeypatch.setenv("SILICONFLOW_API_KEY", "fictional-test-key")
+    endpoint = f"{path}/documents/{docid}"
+    owner = dict(client.cookies)
+    client.cookies.clear()
+    assert client.post(endpoint + "/reanalyze").status_code == 404
+    client.cookies.clear()
+    client.cookies.update(owner)
+
+    chat_responses.append((401, {"error": {"message": "private-provider-message"}}))
+    assert client.post(endpoint + "/reanalyze").status_code == 202
+    failed = wait_for_document(client, path, docid, "error")
+    assert not chat_responses
+    assert failed["concepts"] == before["concepts"]
+    assert "private-provider-message" not in failed["documents"][0]["error"]
+    assert client.post(endpoint + "/reanalyze").status_code == 409
+
+    answer = {"concepts": [{"name": "云桥", "parent": None, "summary": "由浮石搭成的岛间通道。", "quote_ids": [1]}],
+              "relations": [], "questions": []}
+    chat_responses.append((200, {"choices": [{"message": {"content": json.dumps(answer)}}],
+                                 "usage": {"prompt_tokens": 13, "completion_tokens": 4, "total_tokens": 17}}))
+    assert client.post(endpoint + "/retry").is_success
+    graph = wait_for_document(client, path, docid)
+    assert not chat_responses
+    node, = graph["concepts"]
+    assert (node["id"], node["rating"], node["summary"]) == (cid, 4, answer["concepts"][0]["summary"])
+    assert [s["text"] for s in node["sources"]] == [text]
+    agent = graph["documents"][0]["agent"]
+    expected = {"provider": "硅基流动", "model": "deepseek-ai/DeepSeek-V4-Flash", "stage": "done",
+                "calls": 1, "repairs": 0, "tokens": 17, "concepts": 1, "relations": 0, "questions": 0, "unmatched": 0}
+    assert expected.items() <= agent.items()
+    assert agent["lookups"] >= 0
 
 
 def test_new_workspace_stays_empty_until_a_course_is_created(client):
@@ -89,6 +184,7 @@ def test_old_starter_course_exposes_only_its_owners_uploads_by_uuid(client, monk
     client.cookies.clear()
     assert client.get(migrated).status_code == 404
     assert client.get("/api/courses").json() == []
+    client.cookies.clear()
     client.cookies.update(owner_cookies)
     # Old topics must not leak into the knowledge supplied to the import worker.
     extract = extractor.extract_document

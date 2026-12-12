@@ -14,7 +14,7 @@ from fastapi import BackgroundTasks, Depends, FastAPI, File, Form, HTTPException
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, StringConstraints
 from typing_extensions import Annotated
-from sqlalchemy import case, select
+from sqlalchemy import case, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm.exc import StaleDataError
 
@@ -22,7 +22,8 @@ from . import jobs, storage
 from .db import Course, Document, Session, initialize, now, uid
 from .document_text import MAX_BYTES
 from .graph import LEGACY_SLUG, document_info, normalized, snapshot, split_document_concept
-from .semantic import clear_course_vectors, initialize_vectors
+from .semantic import clear_course_vectors, embedding_model, initialize_vectors
+from .model_config import model_config
 
 
 ALLOWED_SUFFIXES = {".pdf", ".pptx", ".txt", ".md", ".markdown"}
@@ -56,7 +57,7 @@ app = FastAPI(title="StudyLoop", lifespan=lifespan)
 
 @app.middleware("http")
 async def identify(request: Request, call_next):
-    if request.url.path == "/api/health":
+    if request.url.path in {"/api/health", "/api/agent"}:
         return await call_next(request)
     if request.method not in ("GET", "HEAD", "OPTIONS"):
         origin = request.headers.get("origin")
@@ -162,6 +163,16 @@ def health():
     return {"status": "ok"}
 
 
+@app.get("/api/agent")
+def agent_settings(db=Depends(db_session)):
+    try:
+        config = model_config()
+    except ValueError as exc:
+        raise HTTPException(503, str(exc)) from None
+    embeddings = bool(embedding_model() and db.get_bind().dialect.name == "postgresql")
+    return JSONResponse(config.public(embeddings), headers={"Cache-Control": "no-store"})
+
+
 @app.get("/api/courses")
 def list_courses(request: Request, db=Depends(db_session)):
     courses = db.scalars(visible_courses(request.state.owner).order_by(Course.created))
@@ -218,7 +229,14 @@ def upload(background: BackgroundTasks, file: UploadFile = File(...), kind: KIND
 
 
 def enqueue(doc, db, background):
-    doc.status, doc.error, doc.generation, doc.changed = "queued", None, uid(), now()
+    # Concurrent clicks on one revision must not start two paid runs.
+    token = uid()
+    changed = db.execute(update(Document).where(
+        Document.course == doc.course, Document.id == doc.id, Document.generation == doc.generation
+    ).values(status="queued", error=None, generation=token, changed=now(),
+             result={**(doc.result or {}), "agent": None}))
+    if not changed.rowcount:
+        raise HTTPException(409, "这份文件正在更新，请稍后刷新。")
     db.commit()
     background.add_task(jobs.dispatch, doc.course, doc.id, doc.generation)
 
@@ -233,6 +251,15 @@ def change_kind(doc_id: str, payload: FileKind, background: BackgroundTasks,
             enqueue(doc, db, background)
         else:
             db.commit()
+    return document_info(doc)
+
+
+@app.post("/api/courses/{course_id}/documents/{doc_id}/reanalyze", status_code=202)
+def reanalyze(doc_id: str, background: BackgroundTasks, course=Depends(owned_course), db=Depends(db_session)):
+    doc = find_doc(db, course, doc_id)
+    if doc.status != "ready" or not doc.blob:
+        raise HTTPException(409, "只有已整理的原始文件可以重新整理。")
+    enqueue(doc, db, background)
     return document_info(doc)
 
 

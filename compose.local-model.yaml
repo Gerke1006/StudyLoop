@@ -1,5 +1,10 @@
 # Optional CPU inference. The base stack works without model weights.
 x-local-inference: &local-inference
+  STUDYLOOP_PROVIDER: local
+  SILICONFLOW_API_KEY: ""
+  STUDYLOOP_EMBEDDING_MODEL: ""
+  STUDYLOOP_EMBEDDING_BASE_URL: ""
+  STUDYLOOP_EMBEDDING_API_KEY: ""
   STUDYLOOP_MODEL: studyloop-local
   STUDYLOOP_MODEL_FORMAT: json_schema
   STUDYLOOP_MODEL_TEMPERATURE: "0"

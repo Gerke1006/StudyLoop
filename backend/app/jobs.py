@@ -9,6 +9,7 @@ from . import storage
 from .db import Course, Document, Session, now, uid
 from .graph import prepare_result, snapshot
 from .semantic import candidate_selector
+from .model_config import model_config
 
 
 log = logging.getLogger(__name__)
@@ -64,11 +65,32 @@ def run(key, doc_id, generation):
             if not doc or doc.generation != claim:
                 return
             name, kind, blob = doc.name, doc.kind, doc.blob
-            graph = snapshot(db.get(Course, key), documents(db, key))
-        existing = graph["concepts"]
-        selector = candidate_selector(key, existing)
-        options = {"candidate_selector": selector} if selector else {}
-        raw = extract_document(storage.read(blob), name, kind, [c["name"] for c in existing], **options)
+            course = db.get(Course, key)
+            docs = documents(db, key)
+            previous = doc.result or {}
+            # A parent supported only by the previous extraction will disappear
+            # on replacement. Reuse its ID but never promise it to the model.
+            existing = snapshot(course, docs)["concepts"]
+            candidates = (snapshot(course, [d for d in docs if d.id != doc_id])["concepts"]
+                          if previous.get("concepts") else existing)
+
+        def progress(report):
+            # Keep the last good extraction readable until this attempt succeeds.
+            with Session.begin() as db:
+                changed = db.execute(update(Document).where(*current).values(
+                    changed=now(), result={**previous, "agent": report}))
+                if not changed.rowcount:
+                    raise ValueError("任务已被替换或取消。")
+
+        options = {}
+        config = model_config()
+        if config.model:
+            config.validate()
+            options["notify"] = progress
+            selector = candidate_selector(key, candidates)
+            if selector:
+                options["candidate_selector"] = selector
+        raw = extract_document(storage.read(blob), name, kind, [c["name"] for c in candidates], **options)
         output = prepare_result(raw, existing, doc_id)
         values = {"status": "ready", "result": output, "error": None}
     except ValueError as exc:

@@ -6,6 +6,7 @@ import os
 import httpx
 from sqlalchemy import text
 from .db import engine
+from .model_config import model_config
 
 
 def embedding_model():
@@ -24,9 +25,14 @@ def initialize_vectors():
 
 
 def embed(inputs, model):
-    base = (os.getenv("STUDYLOOP_EMBEDDING_BASE_URL") or os.getenv("OPENAI_BASE_URL")
-            or "https://api.openai.com/v1").rstrip("/")
-    key = os.getenv("STUDYLOOP_EMBEDDING_API_KEY") or os.getenv("OPENAI_API_KEY")
+    config = model_config()
+    address = os.getenv("STUDYLOOP_EMBEDDING_BASE_URL", "").strip()
+    key = os.getenv("STUDYLOOP_EMBEDDING_API_KEY", "").strip()
+    if key and not address:
+        raise ValueError("使用独立嵌入密钥时，请同时设置 STUDYLOOP_EMBEDDING_BASE_URL。")
+    base = (address or config.endpoint).rstrip("/")
+    if not key and base == config.endpoint:
+        key = config.key
     if not key:
         raise ValueError("请在服务端设置嵌入模型使用的密钥。")
     try:
@@ -45,7 +51,7 @@ def embed(inputs, model):
 
 def candidate_selector(course, existing):
     model = embedding_model()
-    if not existing or not model or not os.getenv("STUDYLOOP_MODEL") or engine.dialect.name != "postgresql":
+    if not existing or not model or not model_config().model or engine.dialect.name != "postgresql":
         return None
     by_id = {n["id"]: n for n in existing}
     with engine.connect() as db:

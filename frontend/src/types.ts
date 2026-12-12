@@ -22,11 +22,36 @@ export type Relation = {
   target: string;
   explanation: string;
 };
+export type AgentConfig = {
+  provider: string;
+  model: string | null;
+  configured: boolean;
+  remote: boolean;
+  embeddings: boolean;
+  maxCallsPerBatch: number;
+};
+export type AgentRun = {
+  provider: string;
+  model: string;
+  stage: "read" | "select" | "extract" | "match" | "lookup" | "verify" | "repair" | "merge" | "done";
+  batch: number;
+  batches: number;
+  calls: number;
+  repairs: number;
+  lookups: number;
+  tokens: number | null;
+  concepts: number;
+  relations: number;
+  questions: number;
+  unmatched: number;
+};
 export type Material = {
   id: string;
   name: string;
   kind: DocKind;
   status: "queued" | "processing" | "ready" | "error";
+  mode?: "local" | "model" | "curated" | null;
+  agent?: AgentRun | null;
   error?: string;
 };
 export type Question = {

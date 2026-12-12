@@ -6,15 +6,25 @@ from urllib.parse import urlsplit
 from playwright.sync_api import expect, sync_playwright
 
 
+MODEL = "deepseek-ai/DeepSeek-V4-Flash"
+
+
 def structures_course():
     """Small, invented lecture and two exam papers for exercising the graph."""
     documents = [
-        {"id": key, "name": name, "kind": kind, "status": "ready"}
-        for key, name, kind in [
-            ("lecture", "树与线性结构.pdf", "material"), ("notes", "遍历手记.md", "material"),
-            ("paper-a", "练习卷 A.pdf", "exam"), ("paper-b", "练习卷 B.pdf", "exam"),
+        {"id": key, "name": name, "kind": kind, "status": "ready", "mode": mode}
+        for key, name, kind, mode in [
+            ("lecture", "树与线性结构.pdf", "material", "local"),
+            ("notes", "遍历手记.md", "material", "curated"),
+            ("paper-a", "练习卷 A.pdf", "exam", "model"),
+            ("paper-b", "练习卷 B.pdf", "exam", None),
         ]
     ]
+    documents[2]["agent"] = {
+        "provider": "硅基流动", "model": MODEL, "stage": "done", "batch": 1, "batches": 1,
+        "calls": 2, "repairs": 0, "lookups": 1, "tokens": None, "concepts": 0, "relations": 0,
+        "questions": 2, "unmatched": 0,
+    }
     questions = [
         {"id": str(i), "documentId": paper, "text": text, "conceptIds": ["level"]}
         for i, (paper, text) in enumerate([
@@ -51,6 +61,8 @@ def structures_course():
 
 def install_course_routes(page, errors):
     courses = {}
+    config = {"provider": "本地规则", "model": None, "configured": True,
+              "remote": False, "embeddings": False, "maxCallsPerBatch": 3}
 
     def summary(course):
         return {"id": course["id"], "title": course["title"],
@@ -59,6 +71,8 @@ def install_course_routes(page, errors):
     def respond(route):
         request = route.request
         path = urlsplit(request.url).path
+        if request.method == "GET" and path == "/api/agent":
+            return route.fulfill(json=config)
         if request.method == "GET" and path == "/api/courses":
             return route.fulfill(json=[summary(c) for c in courses.values()])
         if request.method == "POST" and path == "/api/courses":
@@ -73,12 +87,22 @@ def install_course_routes(page, errors):
             node = next(n for n in courses["structures"]["concepts"] if n["id"] == "level")
             node["rating"] = request.post_data_json["rating"]
             return route.fulfill(json={"ok": True})
+        if request.method == "POST" and path == "/api/courses/structures/documents/lecture/reanalyze":
+            doc = courses["structures"]["documents"][0]
+            if doc.get("agent"):
+                errors.append("Duplicate reanalysis")
+            doc.update(status="processing", agent={
+                "provider": config["provider"], "model": config["model"], "stage": "verify",
+                "batch": 1, "batches": 2, "calls": 1, "repairs": 0, "lookups": 0,
+                "tokens": 435, "concepts": 0, "relations": 0, "questions": 0, "unmatched": 0,
+            })
+            return route.fulfill(status=202, json=doc)
         errors.append(f"Unexpected API request: {request.method} {path}")
         return route.fulfill(status=404, json={"detail": "Unexpected API request"})
 
     # Block unhandled requests too, so a snapshot can never modify a live course.
     page.route("**/api/**", respond)
-    return courses
+    return courses, config
 
 
 def check_graph_fits(page):
@@ -110,11 +134,23 @@ def run(url, output, channel):
         page = browser.new_page(viewport={"width": 1440, "height": 960}, device_scale_factor=1)
         errors = []
         page.on("pageerror", lambda error: errors.append(str(error)))
-        library = install_course_routes(page, errors)
+        library, config = install_course_routes(page, errors)
         with page.expect_response(lambda r: urlsplit(r.url).path == "/api/courses"):
             page.goto(url, wait_until="domcontentloaded")
         cards = page.locator("button.course-card")
         expect(cards).to_have_count(0)
+        settings = page.locator("header").get_by_role("button", name="模型配置")
+        model_dialog = page.get_by_role("dialog", name="模型配置")
+        settings.click()
+        expect(model_dialog).to_contain_text("不调用模型")
+        expect(model_dialog.get_by_text("STUDYLOOP_PROVIDER=siliconflow", exact=False)).to_be_visible()
+        page.keyboard.press("Escape")
+        expect(model_dialog).to_be_hidden()
+        config.update(provider="硅基流动", model=MODEL, remote=True, embeddings=True)
+        settings.click()
+        expect(model_dialog).to_contain_text(MODEL)
+        page.screenshot(path=output / "agent.png", animations="disabled")
+        page.keyboard.press("Escape")
         page.locator("header").get_by_role("button", name="新建课程").click()
         form = page.get_by_role("dialog")
         form.get_by_role("textbox", name="课程名称").fill("计算机网络")
@@ -188,9 +224,39 @@ def run(url, output, channel):
         expect(page.get_by_role("textbox", name="查找知识点")).to_have_value("层序遍历")
         page.go_back()
         expect(page.get_by_role("heading", name="课程资料", exact=True)).to_be_visible()
+        expect(page.locator(".upload-note")).to_contain_text("知识点名称和摘要")
+        lecture = page.locator(".doc-item").filter(has_text="树与线性结构.pdf")
+        expect(lecture).to_contain_text("本地规则")
+        reanalyze = lecture.get_by_role("button", name="重新整理")
+        confirm = page.get_by_role("dialog", name="重新整理")
+        reanalyze.click()
+        expect(confirm).to_contain_text("同名知识点的评分会保留")
+        expect(confirm).to_contain_text("发送给硅基流动")
+        confirm.get_by_role("button", name="取消").click()
+        doc = course["documents"][0]
+        assert doc["status"] == "ready", "reanalysis ran without confirmation"
+        reanalyze.click()
+        confirm.get_by_role("button", name="确认重新整理").click()
+        expect(lecture).to_contain_text("核对原文 · 第 1/2 批")
+        lecture.get_by_text("整理记录", exact=True).click()
+        expect(lecture.get_by_text(MODEL, exact=False)).to_be_visible()
+        page.screenshot(path=output / "materials.png", animations="disabled", full_page=True)
+        doc.update(status="ready", mode="model")
+        doc["agent"].update(stage="done", batch=2, calls=3, repairs=1, concepts=9, relations=1, tokens=1274)
+        expect(lecture).to_contain_text("9 个知识点 · 1 条关系")
+        expect(lecture).to_contain_text("修正 1 次")
+        page.set_viewport_size({"width": 390, "height": 844})
+        page.screenshot(path=output / "mobile-materials.png", animations="disabled", full_page=True)
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1"), "mobile materials overflow"
+        page.locator(".upload-note").get_by_role("button", name="模型配置").click()
+        expect(model_dialog).to_contain_text(MODEL)
+        page.screenshot(path=output / "mobile-agent.png", animations="disabled")
+        assert model_dialog.evaluate("el => el.scrollWidth <= el.clientWidth + 1"), "model dialog overflows"
+        page.keyboard.press("Escape")
+        expect(model_dialog).to_be_hidden()
         page.go_forward()
         expect(page.get_by_role("textbox", name="查找知识点")).to_have_value("层序遍历")
-        page.set_viewport_size({"width": 390, "height": 844})
+        expect(page.get_by_role("button", name="2 分", exact=True)).to_be_visible()
         page.screenshot(path=output / "mobile.png", animations="disabled")
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1"), "mobile page overflows"
         page.emulate_media(reduced_motion="reduce")

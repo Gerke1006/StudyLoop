@@ -18,7 +18,8 @@ def normalized(name):
 
 def document_info(doc):
     return {"id": doc.id, "name": doc.name, "kind": doc.kind, "status": doc.status,
-            "error": doc.error, "mode": (doc.result or {}).get("mode")}
+            "error": doc.error, "mode": (doc.result or {}).get("mode"),
+            "agent": (doc.result or {}).get("agent")}
 
 
 def prepare_result(raw, existing, doc_id):
@@ -42,7 +43,8 @@ def prepare_result(raw, existing, doc_id):
     questions = [{"id": stable_id("q-", doc_id, i, q["text"]), "text": q["text"],
                   "conceptIds": list(dict.fromkeys(concept_id(n) for n in q["concepts"]))}
                  for i, q in enumerate(raw["questions"])]
-    return {"concepts": concepts, "relations": edges, "questions": questions, "mode": raw.get("mode")}
+    return {"concepts": concepts, "relations": edges, "questions": questions, "mode": raw.get("mode"),
+            "agent": raw.get("agent")}
 
 
 def split_document_concept(edits, document, old_id, new_id, name):
